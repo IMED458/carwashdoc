@@ -1,8 +1,9 @@
 /**
- * RS.GE ელექტრონული ზედნადების კლიენტი (SOAP 1.1, დამოკიდებულებების გარეშე).
- * მხოლოდ კითხულობს — ზედნადებს არ ადასტურებს, არ უარყოფს და არ ცვლის.
+ * RS.GE ელექტრონული ზედნადებისა და ანგარიშ-ფაქტურის კლიენტი (SOAP 1.1, დამოკიდებულებების გარეშე).
+ * მხოლოდ კითხულობს — დოკუმენტს არ ადასტურებს, არ უარყოფს და არ ცვლის.
  */
 const URL_ = process.env.RS_WAYBILL_URL || 'https://services.rs.ge/WayBillService/WayBillService.asmx';
+const INVOICE_URL = process.env.RS_INVOICE_URL || 'https://www.revenue.mof.ge/ntosservice/ntosservice.asmx';
 const NS = 'http://tempuri.org/';
 const TIMEOUT_MS = 30_000;
 
@@ -38,12 +39,12 @@ const num = (v) => (v === '' || !Number.isFinite(Number(v)) ? 0 : Number(v));
 /** RS.GE-ის dateTime თბილისის დროით (UTC+4). */
 export const rsDate = (d) => new Date(d.getTime() + 4 * 3600_000).toISOString().slice(0, 19);
 
-async function soap(op, params) {
+async function soap(op, params, url = URL_) {
   const body = params.map(([k, v]) => `<${k}>${esc(v)}</${k}>`).join('');
   let res;
   let raw;
   try {
-    res = await fetch(URL_, {
+    res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/xml; charset=utf-8', SOAPAction: `"${NS}${op}"` },
       body:
@@ -68,7 +69,15 @@ async function soap(op, params) {
 }
 
 /** ხელმისაწვდომობის შემოწმება — ავტორიზაცია არ სჭირდება. */
-export const ping = async () => tag(await soap('what_is_my_ip', []), 'what_is_my_ipResult') !== '';
+export const ping = async () => {
+  await Promise.all([soap('what_is_my_ip', []), soap('what_is_my_ip', [], INVOICE_URL)]);
+};
+
+/** DataSet პასუხის სტრიქონები ({ველი: მნიშვნელობა}, ველები პატარა ასოებით). */
+export const rows = (xml) =>
+  [...xml.matchAll(/<(\w+)\s[^>]*diffgr:id="[^"]*"[^>]*>([\s\S]*?)<\/\1>/g)].map((m) =>
+    Object.fromEntries([...m[2].matchAll(/<(\w+)(?:\s[^>]*)?>([^<]*)<\/\1>/g)].map((f) => [f[1].toLowerCase(), unesc(f[2].trim())])),
+  );
 
 export function createClient(su, sp) {
   const auth = [['su', su], ['sp', sp]];
@@ -110,6 +119,46 @@ export function createClient(su, sp) {
       const b64 = tag(await soap('get_print_pdf', [...auth, ['waybill_id', id]]), 'get_print_pdfResult');
       const bytes = Buffer.from(b64, 'base64');
       return bytes.subarray(0, 5).toString('latin1') === '%PDF-' ? bytes : null;
+    },
+
+    /** ანგარიშ-ფაქტურების სერვისი იმავე სერვის-მომხმარებლით. */
+    async invoices() {
+      const call = (op, params) => soap(op, params, INVOICE_URL);
+      const login = await call('chek', [...auth, ['user_id', 0]]);
+      if (tag(login, 'chekResult') !== 'true') throw new RsError('სერვის-მომხმარებელს ანგარიშ-ფაქტურებზე წვდომა არ აქვს');
+      const user = ['user_id', tag(login, 'user_id')];
+      const unId = tag(await call('get_un_id_from_user_id', [user, ...auth]), 'get_un_id_from_user_idResult');
+      const sellers = new Map();
+      return {
+        /** მიღებული ფაქტურები რეგისტრაციის თარიღით. */
+        async list(from, to) {
+          const inner = await call('get_buyer_invoices', [
+            user, ['un_id', unId], ['s_dt', rsDate(from)], ['e_dt', rsDate(to)],
+            ['op_s_dt', '2015-01-01T00:00:00'], ['op_e_dt', rsDate(new Date(to.getTime() + 366 * 86_400_000))],
+            ['invoice_no', ''], ['sa_ident_no', ''], ['desc', ''], ['doc_mos_nom', ''], ...auth,
+          ]);
+          return rows(inner).filter((r) => num(r.id ?? '') > 0).map((r) => ({
+            id: num(r.id), status: num(r.status ?? ''), correctedId: num(r.k_id ?? ''),
+            number: [r.f_series, r.f_number].filter(Boolean).join(' '),
+            sellerUnId: r.seller_un_id || '', date: (r.operation_dt || r.reg_dt || '').slice(0, 10),
+          }));
+        },
+        async seller(id) {
+          if (!sellers.has(id)) {
+            const inner = await call('get_tin_from_un_id', [user, ['un_id', id], ...auth]);
+            sellers.set(id, { tin: tag(inner, 'get_tin_from_un_idResult'), name: tag(inner, 'name') });
+          }
+          return sellers.get(id);
+        },
+        async goods(id) {
+          return rows(await call('get_invoice_desc', [user, ['invois_id', id], ...auth])).map((r) => ({
+            name: r.goods || '', unit: r.g_unit || '', quantity: num(r.g_number ?? ''), amount: num(r.full_amount ?? ''), vat: num(r.drg_amount ?? ''),
+          }));
+        },
+        async waybillNumbers(id) {
+          return rows(await call('get_ntos_invoices_inv_nos', [user, ['invois_id', id], ...auth])).map((r) => r.overhead_no || '').filter(Boolean);
+        },
+      };
     },
   };
 }

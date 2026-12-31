@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { FileText, Download, Printer, CheckCircle, AlertTriangle, Landmark, Calendar, FileCheck, Coins } from 'lucide-react';
 import { Expense, Category, Supplier, Payment, Document, PayrollOrIndividualService, Tranche, ExpenseStatus } from '../types';
-import { DOCUMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS, STATUS_LABELS } from '../data/defaults';
+import { DOCUMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS, STATUS_LABELS, isConfirmedExpense } from '../data/defaults';
 
 interface ReportsPanelProps {
   expenses: Expense[];
@@ -16,6 +16,7 @@ interface ReportsPanelProps {
   documents: Document[];
   payrollList: PayrollOrIndividualService[];
   tranches: Tranche[];
+  totalBudget: number;
 }
 
 type ReportType = 
@@ -38,21 +39,20 @@ export default function ReportsPanel({
   payments,
   documents,
   payrollList,
-  tranches
+  tranches,
+  totalBudget
 }: ReportsPanelProps) {
   
   const [activeReport, setActiveReport] = useState<ReportType>('full_expenses');
 
   // Math helpers
   const totalApprovedPaid = payments
-    .filter(p => p.status === 'approved' && expenses.find(e => e.id === p.expenseId)?.status === ExpenseStatus.Approved)
+    .filter(p => p.status === 'approved' && isConfirmedExpense(expenses.find(e => e.id === p.expenseId)))
     .reduce((s, p) => s + p.amount + (p.fee || 0), 0);
 
   const totalSpentAll = payments
     .filter(p => p.status === 'approved')
     .reduce((s, p) => s + p.amount + (p.fee || 0), 0);
-
-  const totalBudget = 50000;
 
   const reportTitle = {
     full_expenses: 'სრული ხარჯების ანგარიში',
@@ -201,7 +201,7 @@ export default function ReportsPanel({
             { id: 'individual_services', name: 'ფიზ. პირების მომსახურება' },
             { id: 'contracts_registry', name: 'ხელშეკრულებების რეესტრი' },
             { id: 'acceptance_registry', name: 'მიღება-ჩაბარების რეესტრი' },
-            { id: 'budget_utilization', name: '50,000 ლ ბიუჯეტის ანგარიში' },
+            { id: 'budget_utilization', name: 'ბიუჯეტის ანგარიში' },
             { id: 'final_grant_report', name: 'პროექტის საბოლოო ანგარიში' }
           ].map(r => (
             <button
@@ -240,7 +240,7 @@ export default function ReportsPanel({
             <div className="grid grid-cols-3 gap-4 pt-3 text-xs">
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
                 <span className="text-slate-400 block font-medium">სრული გრანტი</span>
-                <strong className="text-slate-800 font-bold block mt-1">50,000.00 GEL</strong>
+                <strong className="text-slate-800 font-bold block mt-1">{totalBudget.toLocaleString()} GEL</strong>
               </div>
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
                 <span className="text-slate-400 block font-medium">ათვისებული (ფაქტი)</span>
@@ -599,17 +599,17 @@ export default function ReportsPanel({
           {/* REPORT VIEW 10: BUDGET UTILIZATION */}
           {activeReport === 'budget_utilization' && (
             <div className="space-y-4 text-xs text-slate-700 leading-relaxed">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">50,000 GEL საგრანტო ბიუჯეტის გამოყენების ანგარიშგება</h4>
+              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">{totalBudget.toLocaleString()} GEL საგრანტო ბიუჯეტის გამოყენების ანგარიშგება</h4>
               <p className="text-slate-500">ბიუჯეტის გამოყენების მაკრო-ანალიზი და პროცენტული გადანაწილება „აწარმოე საქართველოს“ მოთხოვნებით:</p>
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100 text-xs">
                 <div>
                   <span className="font-bold text-slate-800 block mb-1">ჯამური ბიუჯეტი:</span>
-                  <span className="text-lg font-black text-slate-900">50,000.00 GEL</span>
+                  <span className="text-lg font-black text-slate-900">{totalBudget.toLocaleString()} GEL</span>
                 </div>
                 <div>
                   <span className="font-bold text-slate-800 block mb-1">რეალური ათვისება:</span>
-                  <span className="text-lg font-black text-emerald-600">{totalSpentAll.toLocaleString()} GEL ({((totalSpentAll/50000)*100).toFixed(1)}%)</span>
+                  <span className="text-lg font-black text-emerald-600">{totalSpentAll.toLocaleString()} GEL ({((totalSpentAll / (totalBudget || 1)) * 100).toFixed(1)}%)</span>
                 </div>
               </div>
 
@@ -652,7 +652,7 @@ export default function ReportsPanel({
 
               <div className="space-y-4">
                 <p>
-                  წინამდებარე ანგარიში ადასტურებს, რომ საგრანტო ხელშეკრულების ფარგლებში გამოყოფილი ბიუჯეტი (<strong className="text-slate-900">50,000 GEL</strong>) სრულად და მიზნობრივად იქნა ათვისებული ავტომანქანის თვითმომსახურების სამრეცხაოს მოწყობისა და მშენებლობის მიზნებისთვის.
+                  წინამდებარე ანგარიში ადასტურებს, რომ საგრანტო ხელშეკრულების ფარგლებში გამოყოფილი ბიუჯეტი (<strong className="text-slate-900">{totalBudget.toLocaleString()} GEL</strong>) ათვისებულია {totalSpentAll >= totalBudget ? 'სრულად' : `${totalSpentAll.toLocaleString()} GEL-ის ოდენობით`} ავტომანქანის თვითმომსახურების სამრეცხაოს მოწყობისა და მშენებლობის მიზნებისთვის.
                 </p>
 
                 <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100 font-mono text-xs">

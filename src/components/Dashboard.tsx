@@ -17,6 +17,7 @@ import {
   DollarSign
 } from 'lucide-react';
 import { Category, Document, Expense, Payment, Tranche, ExpenseStatus, Notification } from '../types';
+import { isConfirmedExpense } from '../data/defaults';
 
 interface DashboardProps {
   expenses: Expense[];
@@ -41,15 +42,15 @@ export default function Dashboard({
 }: DashboardProps) {
   
   // Formulas as requested:
-  // 1. დარჩენილი თანხა = 50,000 - დადასტურებული გადახდილი ხარჯები
-  // (We sum approved payments associated with Approved expenses)
+  // 1. დარჩენილი თანხა = ბიუჯეტი - დადასტურებული გადახდილი ხარჯები
+  // (დადასტურებული ხარჯი = „დამტკიცებული" ან „დასრულებულია")
   const confirmedPaidExpenses = payments
-    .filter(p => p.status === 'approved' && expenses.find(e => e.id === p.expenseId)?.status === ExpenseStatus.Approved)
+    .filter(p => p.status === 'approved' && isConfirmedExpense(expenses.find(e => e.id === p.expenseId)))
     .reduce((sum, p) => sum + p.amount + (p.fee || 0), 0);
 
   const confirmedRemaining = totalBudget - confirmedPaidExpenses;
 
-  // 2. ფაქტობრივი დარჩენილი თანხა = 50,000 - ყველა გადახდილი ხარჯი
+  // 2. ფაქტობრივი დარჩენილი თანხა = ბიუჯეტი - ყველა გადახდილი ხარჯი
   // (Approved payments regardless of expense status)
   const totalPaidAmount = payments
     .filter(p => p.status === 'approved')
@@ -57,7 +58,7 @@ export default function Dashboard({
 
   const actualRemaining = totalBudget - totalPaidAmount;
 
-  // 3. პროგნოზული დარჩენილი თანხა = 50,000 - გადახდილი ხარჯები - დაგეგმილი/ხელშეკრულებით აღებული ხარჯები
+  // 3. პროგნოზული დარჩენილი თანხა = ბიუჯეტი - გადახდილი ხარჯები - დაგეგმილი/ხელშეკრულებით აღებული ხარჯები
   // Planned, ContractSigned, WorkInProgress, DocumentsMissing, PaymentPending, AccountantReview, NeedsCorrection etc. which are not yet fully paid
   const totalPlannedOrCommitted = expenses
     .filter(e => e.status !== ExpenseStatus.Approved && e.status !== ExpenseStatus.Rejected && e.status !== ExpenseStatus.Cancelled)

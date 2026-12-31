@@ -118,6 +118,10 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   other: 'სხვა',
 };
 
+/** ხარჯი, რომლის გადახდაც დადასტურებულად ითვლება ბიუჯეტის ანგარიშში. */
+export const isConfirmedExpense = (e?: { status: ExpenseStatus }): boolean =>
+  e?.status === ExpenseStatus.Approved || e?.status === ExpenseStatus.Completed;
+
 /** რედაქტირების უფლება — ადმინი და მენეჯერი. */
 export const canEdit = (role: UserRole): boolean =>
   role === 'admin' || role === 'manager' || role === 'accountant';

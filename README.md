@@ -34,11 +34,12 @@ npm run build
 
 შედეგი — `dist/` საქაღალდეში.
 
-## RS.GE ზედნადებები
+## RS.GE: ზედნადებები და ანგარიშ-ფაქტურები
 
-`.github/workflows/rs-sync.yml` ყოველ ~30 წუთში უშვებს `scripts/rs-sync/index.mjs`-ს: კითხულობს შესყიდვის
-ზედნადებებს და Firestore-ში ქმნის მიმწოდებელს, ხარჯს, „დასაზუსტებელ" გადახდას და PDF-ს. RS.GE-ზე არაფერს ცვლის.
+`.github/workflows/rs-sync.yml` ყოველ ~30 წუთში უშვებს `scripts/rs-sync/index.mjs`-ს: კითხულობს მიღებულ
+ზედნადებებს და ფაქტურებს. თუ შესყიდვა უკვე ხელითაა შეყვანილი — აბამს მას და ავსებს ცარიელ ველებს (`match.mjs`);
+თუ არა — ქმნის მიმწოდებელს, ხარჯს და „დასაზუსტებელ" გადახდას. RS.GE-ზე არაფერს ცვლის.
 
 - Secrets (Settings → Secrets and variables → Actions): `RS_SERVICE_USER`, `RS_SERVICE_PASSWORD`
-- ტესტები: `node --test scripts/rs-sync/sync.test.mjs scripts/rs-sync/reconcile.test.mjs`
+- ტესტები: `node --test scripts/rs-sync/sync.test.mjs scripts/rs-sync/reconcile.test.mjs scripts/rs-sync/gaps.test.mjs`
 - რეპო საჯაროა, შესაბამისად Actions-ის ლოგიც: სკრიპტი მხოლოდ რაოდენობებს ბეჭდავს.

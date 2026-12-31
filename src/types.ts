@@ -161,9 +161,10 @@ export interface Payment {
   createdAt: string;
 }
 
-/** RS.GE-დან ნანახი ზედნადების ჟურნალი (`rsWaybills`). წერს scripts/rs-sync. */
+/** RS.GE-დან ნანახი ზედნადებებისა და ანგარიშ-ფაქტურების ჟურნალი (`rsWaybills`). წერს scripts/rs-sync. */
 export interface RsWaybill {
   id: string;
+  kind?: 'waybill' | 'invoice';
   number: string;
   sellerTin: string;
   sellerName: string;
@@ -172,8 +173,9 @@ export interface RsWaybill {
   state: 'imported' | 'linked' | 'review' | 'ignored' | 'cancelled';
   expenseId?: string;
   candidateExpenseId?: string;
-  reason?: 'similar' | 'zero';
-  decision?: 'import' | '';
+  reason?: 'similar' | 'zero' | 'correction';
+  /** მომხმარებლის გადაწყვეტილება — ასრულებს შემდეგი სინქრონიზაცია. */
+  decision?: 'import' | 'link' | '';
   updatedAt?: string;
 }
 
@@ -183,7 +185,9 @@ export interface RsSyncState {
   lastSuccessAt?: string;
   lastError?: string;
   lastFound?: number;
+  lastInvoices?: number;
   lastImported?: number;
+  lastLinked?: number;
 }
 
 export type DocumentType =
@@ -203,6 +207,9 @@ export interface Document {
   docDate: string;
   fileName: string;
   fileUrl?: string;
+  /** ელექტრონულად ხელმოწერილი ვერსია (signatures.ts). */
+  signedUrl?: string;
+  signatureRequestId?: string;
   fileSize: string;
   fileType?: string;
   uploadDate: string;

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Search, 
   Filter, 
@@ -69,6 +69,9 @@ interface ExpensesListProps {
   onAddPayment: (payment: Omit<Payment, 'id' | 'createdAt'>) => void;
   onUpdatePayment: (paymentId: string, payment: Partial<Payment>) => void;
   onDeletePayment: (paymentId: string) => void;
+  /** სხვა გვერდიდან გადმოსვლისას გასახსნელი ხარჯი. */
+  openExpenseId?: string | null;
+  onOpened?: () => void;
 }
 
 export default function ExpensesList({
@@ -92,7 +95,9 @@ export default function ExpensesList({
   onDeleteDocument,
   onAddPayment,
   onUpdatePayment,
-  onDeletePayment
+  onDeletePayment,
+  openExpenseId,
+  onOpened
 }: ExpensesListProps) {
   // Search and Filter States
   const [searchTerm, setSearchTerm] = useState('');
@@ -108,6 +113,13 @@ export default function ExpensesList({
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
+  useEffect(() => {
+    const target = openExpenseId && expenses.find((e) => e.id === openExpenseId);
+    if (!target) return;
+    setSelectedExpense(target);
+    onOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openExpenseId]);
   const [activeDetailTab, setActiveDetailTab] = useState<'details' | 'documents' | 'payments' | 'comments' | 'history'>('details');
 
   // New Expense Form States

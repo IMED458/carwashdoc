@@ -339,6 +339,7 @@ export async function recordSignature(
       docNumber: `SIGN-${requestId.slice(0, 8)}`,
       docDate: nowIso().slice(0, 10),
       fileName: `${req.title || 'signed-document'}.pdf`,
+      fileUrl: data.signedUrl,
       fileSize: '',
       fileType: 'application/pdf',
       uploadDate: nowIso(),

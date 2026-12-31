@@ -1,6 +1,6 @@
 name: RS.GE Sync
 
-# RS.GE-ს ზედნადებების წამოღება Firestore-ში.
+# RS.GE-დან მიღებული ზედნადებებისა და ანგარიშ-ფაქტურების წამოღება Firestore-ში.
 # Secrets: RS_SERVICE_USER, RS_SERVICE_PASSWORD (Settings → Secrets and variables → Actions).
 on:
   schedule:
@@ -32,7 +32,7 @@ jobs:
           node-version: 24
       - name: Tests
         if: github.event_name == 'push'
-        run: node --test scripts/rs-sync/sync.test.mjs scripts/rs-sync/reconcile.test.mjs
+        run: node --test scripts/rs-sync/sync.test.mjs scripts/rs-sync/reconcile.test.mjs scripts/rs-sync/gaps.test.mjs
       - name: RS.GE reachable
         run: node scripts/rs-sync/index.mjs --ping
       - name: Sync

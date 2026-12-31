@@ -7,6 +7,7 @@ import ExpensesList from './components/ExpensesList';
 import SuppliersList, { SupplierForm } from './components/SuppliersList';
 import PaymentsList from './components/PaymentsList';
 import WaybillsPanel from './components/WaybillsPanel';
+import GapsPanel from './components/GapsPanel';
 import BudgetEstimator from './components/BudgetEstimator';
 import ReportsPanel from './components/ReportsPanel';
 import SettingsPanel from './components/SettingsPanel';
@@ -85,13 +86,19 @@ const normalizePayment = (payment: Payment): Payment => ({
 export default function App() {
   const { currentUser, loading, logout } = useAuth();
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [openExpenseId, setOpenExpenseId] = useState<string | null>(null);
 
   const expensesRaw = useCollection<Expense>('expenses');
   const categoriesRaw = useCollection<Category>('categories');
   const suppliersRaw = useCollection<Supplier>('suppliers');
   const paymentsRaw = useCollection<Payment>('payments');
   const costEstimates = useCollection<CostEstimate>('costEstimates');
-  const documents = useCollection<GrantDocument>('documents');
+  const documentsRaw = useCollection<GrantDocument>('documents');
+  // ელექტრონულად ხელმოწერილ ძველ დოკუმენტებს ბმული მხოლოდ signedUrl-ში აქვთ.
+  const documents = useMemo(
+    () => documentsRaw.map((d) => (d.fileUrl || !d.signedUrl ? d : { ...d, fileUrl: d.signedUrl })),
+    [documentsRaw],
+  );
   const comments = useCollection<Comment>('comments');
   const history = useCollection<StatusHistory>('statusHistory');
   const payrollList = useCollection<PayrollOrIndividualService>('payroll');
@@ -410,6 +417,8 @@ export default function App() {
           onAddPayment={addPayment}
           onUpdatePayment={updatePayment}
           onDeletePayment={deletePayment}
+          openExpenseId={openExpenseId}
+          onOpened={() => setOpenExpenseId(null)}
         />
       )}
 
@@ -433,6 +442,20 @@ export default function App() {
           canEdit={editable}
           onUpdate={updatePayment}
           onDelete={deletePayment}
+        />
+      )}
+
+      {activeTab === 'gaps' && (
+        <GapsPanel
+          expenses={expenses}
+          payments={payments}
+          suppliers={suppliers}
+          documents={documents}
+          onOpenExpense={(id) => {
+            setOpenExpenseId(id);
+            setActiveTab('expenses');
+          }}
+          onOpenSuppliers={() => setActiveTab('suppliers')}
         />
       )}
 
@@ -471,6 +494,7 @@ export default function App() {
           documents={documents}
           payrollList={payrollList}
           tranches={[]}
+          totalBudget={totalBudget}
         />
       )}
 

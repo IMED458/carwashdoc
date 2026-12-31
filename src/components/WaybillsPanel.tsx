@@ -30,6 +30,7 @@ export default function WaybillsPanel({ waybills, expenses, sync, canEdit, onUpd
   const [term, setTerm] = useState('');
   const [stateFilter, setStateFilter] = useState<RsWaybill['state'] | 'all'>('all');
   const [startDate, setStartDate] = useState<string | null>(null);
+  const [linkTo, setLinkTo] = useState<Record<string, string>>({});
 
   const expenseOf = (id?: string) => expenses.find((e) => e.id === id);
   const q = term.trim().toLowerCase();
@@ -45,9 +46,9 @@ export default function WaybillsPanel({ waybills, expenses, sync, canEdit, onUpd
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-bold text-slate-800">RS.GE ზედნადებები</h2>
+        <h2 className="text-xl font-bold text-slate-800">RS.GE დოკუმენტები</h2>
         <p className="text-xs text-slate-500 mt-1">
-          შესყიდვის ზედნადებები ავტომატურად შემოდის დაახლოებით ყოველ 30 წუთში. გადახდა რჩება დასაზუსტებელი, სანამ გადახდების ჟურნალში არ დაადასტურებთ.
+          თქვენს სახელზე გამოწერილი ზედნადებები და ანგარიშ-ფაქტურები ავტომატურად შემოდის დაახლოებით ყოველ 30 წუთში. ახალი შესყიდვის გადახდა რჩება დასაზუსტებელი, სანამ გადახდების ჟურნალში არ დაადასტურებთ.
         </p>
       </div>
 
@@ -63,7 +64,7 @@ export default function WaybillsPanel({ waybills, expenses, sync, canEdit, onUpd
       ) : (
         <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-sm text-emerald-800 flex items-start gap-2">
           <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" />
-          <span>ბოლო სინქრონიზაცია: {when(sync.lastSuccessAt)}. ახალი: {sync.lastImported ?? 0}</span>
+          <span>ბოლო სინქრონიზაცია: {when(sync.lastSuccessAt)}. ახალი ხარჯი: {sync.lastImported ?? 0}, არსებულზე მიბმული: {sync.lastLinked ?? 0}</span>
         </div>
       )}
 
@@ -113,7 +114,7 @@ export default function WaybillsPanel({ waybills, expenses, sync, canEdit, onUpd
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-slate-100 bg-slate-50 text-slate-500 font-semibold">
-              <th className="p-4">ზედნადები</th>
+              <th className="p-4">დოკუმენტი</th>
               <th className="p-4">მიმწოდებელი</th>
               <th className="p-4 text-right">თანხა</th>
               <th className="p-4">მდგომარეობა</th>
@@ -124,13 +125,14 @@ export default function WaybillsPanel({ waybills, expenses, sync, canEdit, onUpd
             {rows.map((w) => {
               const expense = expenseOf(w.expenseId);
               const candidate = expenseOf(w.candidateExpenseId);
-              const queued = w.state === 'review' && w.decision === 'import';
+              const queued = w.state === 'review' && !!w.decision;
+              const target = linkTo[w.id] ?? candidate?.id ?? '';
               const lost = w.state === 'imported' && !expense;
               return (
                 <tr key={w.id} className="align-top">
                   <td className="p-4">
-                    <span className="font-bold text-slate-900 block font-mono">№{w.number}</span>
-                    <span className="text-slate-500">{w.date}</span>
+                    <span className="font-bold text-slate-900 block font-mono">{w.number}</span>
+                    <span className="text-slate-500">{w.kind === 'invoice' ? 'ფაქტურა' : 'ზედნადები'}, {w.date}</span>
                   </td>
                   <td className="p-4">
                     <span className="font-semibold block">{w.sellerName}</span>
@@ -143,22 +145,41 @@ export default function WaybillsPanel({ waybills, expenses, sync, canEdit, onUpd
                     </span>
                   </td>
                   <td className="p-4 space-y-2 min-w-[220px]">
-                    {expense && <span className="font-semibold text-indigo-700 block">{expense.title}</span>}
+                    {expense && !queued && <span className="font-semibold text-indigo-700 block">{expense.title}</span>}
                     {lost && <span className="text-slate-500 block">ხარჯი წაშლილია</span>}
-                    {queued && <span className="text-slate-500 block">შემოვა შემდეგ სინქრონიზაციაზე</span>}
+                    {queued && <span className="text-slate-500 block">{w.decision === 'link' ? 'მიებმება' : 'შემოვა'} შემდეგ სინქრონიზაციაზე</span>}
                     {w.state === 'review' && !queued && (
                       <span className="block text-slate-600">
-                        {candidate
-                          ? <>მსგავსი ხარჯი უკვე არსებობს: <b>{candidate.title}</b>{candidate.invoiceDate && ` (${candidate.invoiceDate})`}</>
-                          : w.reason === 'zero' ? 'ზედნადებში თანხა 0-ია' : 'მსგავსი ხარჯი უკვე წაშლილია'}
+                        {w.reason === 'correction'
+                          ? 'კორექტირებული ფაქტურაა: მიაბით იმ ხარჯს, რომელსაც ეხება'
+                          : w.reason === 'zero'
+                            ? 'დოკუმენტში თანხა 0-ია'
+                            : 'ამ მიმწოდებლის ახლო თარიღის ხარჯი უკვე გაქვთ, მაგრამ თანხა არ ემთხვევა'}
                       </span>
                     )}
                     {canEdit && !queued && (w.state === 'review' || lost || w.state === 'ignored') && (
                       <span className="flex flex-wrap gap-1.5">
-                        {w.state === 'review' && candidate && (
-                          <button onClick={() => onUpdate(w.id, { state: 'linked', expenseId: candidate.id })} className={`${btn} bg-indigo-600 text-white hover:bg-indigo-700`}>
-                            იგივეა, მიბმა
-                          </button>
+                        {w.state === 'review' && (
+                          <span className="flex gap-1.5 w-full">
+                            <select
+                              aria-label="ხარჯი, რომელსაც მიება"
+                              value={target}
+                              onChange={(e) => setLinkTo({ ...linkTo, [w.id]: e.target.value })}
+                              className="px-2 py-1.5 bg-slate-50 rounded-lg border border-slate-200 text-[11px] text-slate-700 max-w-[260px]"
+                            >
+                              <option value="">აირჩიეთ ხარჯი</option>
+                              {expenses.map((e) => (
+                                <option key={e.id} value={e.id}>{e.title} ({(e.amountWithVat || 0).toLocaleString()} ₾)</option>
+                              ))}
+                            </select>
+                            <button
+                              disabled={!target}
+                              onClick={() => onUpdate(w.id, { decision: 'link', expenseId: target })}
+                              className={`${btn} bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40`}
+                            >
+                              მიბმა
+                            </button>
+                          </span>
                         )}
                         <button onClick={() => onUpdate(w.id, { state: 'review', decision: 'import' })} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`}>
                           {lost ? 'ხელახლა შემოტანა' : 'ახალ ხარჯად შემოტანა'}
@@ -175,7 +196,7 @@ export default function WaybillsPanel({ waybills, expenses, sync, canEdit, onUpd
               );
             })}
             {rows.length === 0 && (
-              <tr><td colSpan={5} className="p-10 text-center text-slate-500">ზედნადებები ჯერ არ არის.</td></tr>
+              <tr><td colSpan={5} className="p-10 text-center text-slate-500">დოკუმენტები ჯერ არ არის.</td></tr>
             )}
           </tbody>
         </table>

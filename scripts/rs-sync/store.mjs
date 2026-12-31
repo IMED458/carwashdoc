@@ -67,7 +67,8 @@ export async function create(col, id, data) {
 
 /** ცვლის მხოლოდ მითითებულ ველებს. mustExist — წაშლილ ჩანაწერს არ აღადგენს. */
 export async function patch(col, id, data, mustExist = true) {
-  const mask = Object.keys(data).map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+  // undefined ველი mask-ში რომ მოხვდეს, Firestore მას წაშლიდა.
+  const mask = Object.keys(data).filter((k) => data[k] !== undefined).map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
   try {
     await req('PATCH', `${ROOT}/${col}/${id}?${mask}${mustExist ? '&currentDocument.exists=true' : ''}`, fields(data));
     return true;
