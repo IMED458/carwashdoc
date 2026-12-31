@@ -23,7 +23,11 @@ export default function PaymentsList({ payments, expenses, suppliers, currentUse
   const [monthFilter, setMonthFilter] = useState(''); // YYYY-MM
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [onlyPending, setOnlyPending] = useState(false);
   const [editPayment, setEditPayment] = useState<Payment | null>(null);
+  const pendingCount = payments.filter((p) => p.status === 'pending').length;
+  // „გადახდილია" ღილაკით გახსნილი ფორმა: დასაზუსტებელი გადახდა დადასტურდება შენახვისას.
+  const confirming = !!editPayment && editPayment.status === 'approved' && payments.some((p) => p.id === editPayment.id && p.status === 'pending');
 
   const hasDateFilter = !!(monthFilter || fromDate || toDate);
 
@@ -72,7 +76,8 @@ export default function PaymentsList({ payments, expenses, suppliers, currentUse
       p.purpose.toLowerCase().includes(term) ||
       (p.bankTxNumber?.toLowerCase().includes(term) ?? false) ||
       (matchedExpense?.title.toLowerCase().includes(term) ?? false);
-    return textMatch && inDateRange(p.paymentDate);
+    if (onlyPending && p.status !== 'pending') return false;
+    return textMatch && inDateRange(p.paymentDate || p.waybillDate || '');
   });
 
   // Totals over the currently visible (filtered) payments — what the accountant
@@ -161,6 +166,15 @@ export default function PaymentsList({ payments, expenses, suppliers, currentUse
             className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-700"
           />
         </label>
+        {(pendingCount > 0 || onlyPending) && (
+          <button
+            type="button"
+            onClick={() => setOnlyPending(!onlyPending)}
+            className={`px-3 py-2 text-xs font-bold rounded-xl border ${onlyPending ? 'bg-amber-500 text-white border-amber-500' : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'}`}
+          >
+            დასაზუსტებელი: {pendingCount}
+          </button>
+        )}
         {hasDateFilter && (
           <button
             type="button"
@@ -233,14 +247,20 @@ export default function PaymentsList({ payments, expenses, suppliers, currentUse
                       </span>
                     </td>
                     <td className="p-4 font-mono text-slate-500">
-                      {p.paymentDate}
+                      {p.paymentDate || (p.waybillDate && `ზედნ. ${p.waybillDate}`)}
+                      {p.status === 'pending' && (
+                        <span className="mt-1 block w-fit px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold font-sans">დასაზუსტებელია</span>
+                      )}
+                      {p.status === 'rejected' && (
+                        <span className="mt-1 block w-fit px-2 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px] font-bold font-sans">გაუქმებულია</span>
+                      )}
                     </td>
                     <td className="p-4 text-center">
                       <div className="flex flex-col items-center gap-0.5">
                         <input
                           type="checkbox"
                           checked={!!p.declared}
-                          disabled={!canEdit}
+                          disabled={!canEdit || p.status !== 'approved'}
                           onChange={() => toggleDeclared(p)}
                           title={p.declared ? 'დადეკლარირებულია' : 'არ არის დეკლარირებული'}
                           className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50 cursor-pointer"
@@ -253,6 +273,14 @@ export default function PaymentsList({ payments, expenses, suppliers, currentUse
                     {canEdit && (
                       <td className="p-4">
                         <div className="flex items-center justify-end gap-1">
+                          {p.status === 'pending' && (
+                            <button
+                              onClick={() => setEditPayment({ ...p, status: 'approved' })}
+                              className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg whitespace-nowrap"
+                            >
+                              გადახდილია
+                            </button>
+                          )}
                           <button
                             onClick={() => setEditPayment(p)}
                             title="რედაქტირება"
@@ -296,7 +324,7 @@ export default function PaymentsList({ payments, expenses, suppliers, currentUse
             className="bg-white rounded-2xl shadow-xl border border-slate-100 w-full max-w-xl p-5 space-y-4"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-slate-800">გადახდის რედაქტირება</h3>
+              <h3 className="font-bold text-slate-800">{confirming ? 'გადახდის დადასტურება' : 'გადახდის რედაქტირება'}</h3>
               <button type="button" onClick={() => setEditPayment(null)} className="text-slate-400 hover:text-slate-600">
                 <X className="h-5 w-5" />
               </button>
@@ -316,6 +344,7 @@ export default function PaymentsList({ payments, expenses, suppliers, currentUse
                 თარიღი
                 <input
                   type="date"
+                  required={confirming}
                   value={editPayment.paymentDate}
                   onChange={(e) => setEditPayment({ ...editPayment, paymentDate: e.target.value })}
                   className="mt-1 w-full px-3 py-2 bg-slate-50 rounded-xl border border-slate-200 text-sm text-slate-700"

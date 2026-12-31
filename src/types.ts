@@ -81,6 +81,8 @@ export enum ExpenseStatus {
   Delivered = 'Delivered',
   DocumentsMissing = 'Documents Missing',
   PaymentPending = 'Payment Pending',
+  /** RS.GE-დან შემოსული — ბანკში გადახდა დასაზუსტებელია. */
+  PaymentToClarify = 'Payment To Clarify',
   Paid = 'Paid',
   SentToAccountant = 'Sent to Accountant',
   AccountantReview = 'Accountant Review',
@@ -117,6 +119,9 @@ export interface Expense {
   status: ExpenseStatus;
   requiredDocumentTypes?: DocumentType[];
   requiredDocumentLabels?: string[];
+  /** 'rs' — ავტომატურად შემოსული RS.GE-დან (scripts/rs-sync). */
+  source?: string;
+  rsWaybillId?: number;
   createdAt: string;
   createdBy: string;
   createdByName?: string;
@@ -150,7 +155,35 @@ export interface Payment {
   declared?: boolean;
   declaredBy?: string;
   declaredAt?: string;
+  source?: string;
+  /** ზედნადების თარიღი — სანამ გადახდის თარიღი დაზუსტდება. */
+  waybillDate?: string;
   createdAt: string;
+}
+
+/** RS.GE-დან ნანახი ზედნადების ჟურნალი (`rsWaybills`). წერს scripts/rs-sync. */
+export interface RsWaybill {
+  id: string;
+  number: string;
+  sellerTin: string;
+  sellerName: string;
+  amount: number;
+  date: string;
+  state: 'imported' | 'linked' | 'review' | 'ignored' | 'cancelled';
+  expenseId?: string;
+  candidateExpenseId?: string;
+  reason?: 'similar' | 'zero';
+  decision?: 'import' | '';
+  updatedAt?: string;
+}
+
+export interface RsSyncState {
+  startDate?: string;
+  lastRunAt?: string;
+  lastSuccessAt?: string;
+  lastError?: string;
+  lastFound?: number;
+  lastImported?: number;
 }
 
 export type DocumentType =

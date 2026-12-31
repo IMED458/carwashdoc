@@ -89,7 +89,7 @@ export default function Dashboard({
 
   // Next upcoming payments (planned expenses or pending payments)
   const upcomingPayments = expenses
-    .filter(e => e.status === ExpenseStatus.PaymentPending || e.status === ExpenseStatus.AccountantReview)
+    .filter(e => e.status === ExpenseStatus.PaymentPending || e.status === ExpenseStatus.PaymentToClarify || e.status === ExpenseStatus.AccountantReview)
     .slice(0, 3);
 
   // Categories spent calculation (actual spent = approved + pending payments in category)

@@ -1,0 +1,50 @@
+name: RS.GE Sync
+
+# RS.GE-ს ზედნადებების წამოღება Firestore-ში.
+# Secrets: RS_SERVICE_USER, RS_SERVICE_PASSWORD (Settings → Secrets and variables → Actions).
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/rs-sync/**'
+      - '.github/workflows/rs-sync.yml'
+
+permissions:
+  contents: read
+  actions: write # მხოლოდ ბოლო ნაბიჯისთვის
+
+concurrency:
+  group: rs-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Tests
+        if: github.event_name == 'push'
+        run: node --test scripts/rs-sync/sync.test.mjs
+      - name: RS.GE reachable
+        run: node scripts/rs-sync/index.mjs --ping
+      - name: Sync
+        if: github.ref == 'refs/heads/main'
+        run: node scripts/rs-sync/index.mjs
+        env:
+          RS_SERVICE_USER: ${{ secrets.RS_SERVICE_USER }}
+          RS_SERVICE_PASSWORD: ${{ secrets.RS_SERVICE_PASSWORD }}
+      # GitHub საჯარო რეპოში განრიგს თიშავს 60 დღის უმოქმედობის შემდეგ.
+      - name: Keep schedule enabled
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/rs-sync.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

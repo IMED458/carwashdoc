@@ -6,6 +6,7 @@ import Dashboard from './components/Dashboard';
 import ExpensesList from './components/ExpensesList';
 import SuppliersList, { SupplierForm } from './components/SuppliersList';
 import PaymentsList from './components/PaymentsList';
+import WaybillsPanel from './components/WaybillsPanel';
 import BudgetEstimator from './components/BudgetEstimator';
 import ReportsPanel from './components/ReportsPanel';
 import SettingsPanel from './components/SettingsPanel';
@@ -13,7 +14,7 @@ import SignaturesPage from './components/signatures/SignaturesPage';
 
 import { useAuth } from './context/AuthContext';
 import { useCollection, useDocState } from './hooks/useFirestore';
-import { addItem, updateItem, deleteItem } from './services/firestore';
+import { addItem, updateItem, deleteItem, setItem } from './services/firestore';
 import { uploadFileTo, deleteStorageFolder } from './services/storage';
 import { DEFAULT_BUDGET, DEFAULT_EXPENSE_CATEGORIES, canEdit } from './data/defaults';
 import {
@@ -30,6 +31,8 @@ import {
   Notification,
   Payment,
   PayrollOrIndividualService,
+  RsSyncState,
+  RsWaybill,
   StatusHistory,
   Supplier,
   TaxSettings,
@@ -92,6 +95,8 @@ export default function App() {
   const history = useCollection<StatusHistory>('statusHistory');
   const payrollList = useCollection<PayrollOrIndividualService>('payroll');
   const users = useCollection<User>('users');
+  const rsWaybills = useCollection<RsWaybill>('rsWaybills');
+  const [rsSync] = useDocState<RsSyncState>('settings', 'rsSync', {});
   const [budgetDoc, saveBudget] = useDocState('settings', 'budget', {
     ...INITIAL_BUDGET_SETTINGS,
     initialBudget: DEFAULT_BUDGET,
@@ -133,11 +138,11 @@ export default function App() {
     .filter((p) => p.status === 'approved')
     .reduce((s, p) => s + p.amount + (p.fee || 0), 0);
   const notifications: Notification[] = expenses
-    .filter((e) => e.status === ExpenseStatus.DocumentsMissing || e.status === ExpenseStatus.NeedsCorrection)
+    .filter((e) => e.status === ExpenseStatus.DocumentsMissing || e.status === ExpenseStatus.NeedsCorrection || e.status === ExpenseStatus.PaymentToClarify)
     .map((e) => ({
       id: `notif-${e.id}`,
       type: e.status === ExpenseStatus.NeedsCorrection ? 'error' : 'warning',
-      message: `${e.title}: ${e.status === ExpenseStatus.NeedsCorrection ? 'საჭიროა კორექცია' : 'აკლია დოკუმენტები'}`,
+      message: `${e.title}: ${e.status === ExpenseStatus.NeedsCorrection ? 'საჭიროა კორექცია' : e.status === ExpenseStatus.PaymentToClarify ? 'ბანკში გადახდა დასაზუსტებელია' : 'აკლია დოკუმენტები'}`,
       isRead: false,
       createdAt: e.updatedAt || e.createdAt,
       expenseId: e.id,
@@ -261,20 +266,67 @@ export default function App() {
   };
   const deleteDocument = (documentId: string) => deleteItem('documents', documentId).catch(fail);
 
-  const addPayment = (payment: Omit<Payment, 'id' | 'createdAt'>) =>
-    addItem('payments', {
-      ...payment,
-      date: payment.paymentDate,
-      method: payment.paymentMethod,
-      createdAt: nowIso(),
-    }).catch(fail);
+  /**
+   * RS.GE-დან შემოსულ ხარჯს თავიდანვე აქვს „დასაზუსტებელი" გადახდა. რეალური გადახდის
+   * ჩაწერისას ის უნდა შემცირდეს/გაქრეს, თორემ მოგვიანებით დადასტურებით თანხა ორჯერ დაითვლება.
+   */
+  const reconcileRsExpense = async (expenseId: string, paidNow: number, paymentId?: string) => {
+    const expense = expenses.find((e) => e.id === expenseId);
+    if (!expense || expense.source !== 'rs') return;
+    const others = payments.filter((p) => p.expenseId === expenseId && p.id !== paymentId);
+    const paid = paidNow + others.filter((p) => p.status === 'approved').reduce((s, p) => s + p.amount, 0);
+    const left = Math.round((expense.amountWithVat - paid) * 100) / 100;
+    const pending = others.find((p) => p.status === 'pending');
+    if (left <= 0) {
+      if (pending) await deleteItem('payments', pending.id);
+      if (expense.status === ExpenseStatus.PaymentToClarify) {
+        updateExpenseStatus(expenseId, ExpenseStatus.Paid, 'გადახდა დადასტურდა');
+      }
+    } else if (pending) {
+      await updateItem('payments', pending.id, { amount: left });
+    } else if (paymentId) {
+      // ნაწილობრივ გადახდილია — დარჩენილი თანხა ისევ დასაზუსტებელია.
+      const source = payments.find((p) => p.id === paymentId);
+      await addItem('payments', {
+        expenseId, amount: left, fee: 0, paymentDate: '', date: '', waybillDate: source?.waybillDate,
+        paymentMethod: 'bank', method: 'bank', payerAccount: '', recipientName: source?.recipientName || '',
+        purpose: source?.purpose || '', status: 'pending', source: 'rs', createdAt: nowIso(),
+      });
+    }
+  };
 
-  const updatePayment = (paymentId: string, payment: Partial<Payment>) =>
-    updateItem('payments', paymentId, {
-      ...payment,
-      date: payment.paymentDate,
-      method: payment.paymentMethod,
-    }).catch(fail);
+  const addPayment = async (payment: Omit<Payment, 'id' | 'createdAt'>) => {
+    try {
+      await addItem('payments', {
+        ...payment,
+        date: payment.paymentDate,
+        method: payment.paymentMethod,
+        createdAt: nowIso(),
+      });
+      if (payment.status === 'approved') await reconcileRsExpense(payment.expenseId, payment.amount);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const updatePayment = async (paymentId: string, payment: Partial<Payment>) => {
+    const before = payments.find((p) => p.id === paymentId);
+    try {
+      await updateItem('payments', paymentId, {
+        ...payment,
+        date: payment.paymentDate,
+        method: payment.paymentMethod,
+      });
+      if (before?.status === 'pending' && payment.status === 'approved') {
+        await reconcileRsExpense(before.expenseId, payment.amount ?? before.amount, paymentId);
+      }
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const updateRsWaybill = (id: string, patch: Partial<RsWaybill>) =>
+    updateItem('rsWaybills', id, { ...patch, updatedAt: nowIso() }).catch(fail);
 
   const deletePayment = (paymentId: string) => deleteItem('payments', paymentId).catch(fail);
 
@@ -385,6 +437,17 @@ export default function App() {
           canEdit={editable}
           onUpdate={updatePayment}
           onDelete={deletePayment}
+        />
+      )}
+
+      {activeTab === 'waybills' && (
+        <WaybillsPanel
+          waybills={rsWaybills}
+          expenses={expenses}
+          sync={rsSync}
+          canEdit={editable}
+          onUpdate={updateRsWaybill}
+          onSetStartDate={(startDate) => setItem('settings', 'rsSync', { startDate }).catch(fail)}
         />
       )}
 

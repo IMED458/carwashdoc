@@ -12,6 +12,7 @@ import {
   X,
   LogOut,
   Droplet,
+  Truck,
 } from 'lucide-react';
 import { UserRole } from '../types';
 import { ROLE_LABELS } from '../data/defaults';
@@ -32,6 +33,7 @@ const MENU = [
   { id: 'expenses', name: 'ხარჯების რეესტრი', icon: Receipt },
   { id: 'suppliers', name: 'მიმწოდებლები', icon: Building2 },
   { id: 'payments', name: 'გადახდების ჟურნალი', icon: CreditCard },
+  { id: 'waybills', name: 'RS.GE ზედნადებები', icon: Truck },
   { id: 'estimator', name: 'ხარჯების კალკულატორი', icon: Calculator },
   { id: 'signatures', name: 'ხელმოწერები', icon: PenTool },
   { id: 'reports', name: 'ანგარიშები & ექსპორტი', icon: BarChart3 },

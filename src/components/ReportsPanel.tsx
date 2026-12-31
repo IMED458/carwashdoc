@@ -388,7 +388,7 @@ export default function ReportsPanel({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {payments.map(p => (
+                    {payments.filter(p => p.status === 'approved').map(p => (
                       <tr key={p.id}>
                         <td className="p-3 font-mono">{p.paymentDate}</td>
                         <td className="p-3 font-bold text-slate-800">{p.recipientName}</td>
