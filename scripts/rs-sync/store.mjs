@@ -3,6 +3,31 @@ const PROJECT = 'carwashdocflow';
 const ROOT = `${process.env.FIRESTORE_URL || 'https://firestore.googleapis.com'}/v1/projects/${PROJECT}/databases/(default)/documents`;
 const SUPABASE = process.env.SUPABASE_URL || 'https://sskhqvdukxqotssfdlgv.supabase.co';
 
+const API_KEY = 'AIzaSyDf3ZpDjMnQxvfxxfNEeYPhvaVvIiTIuOE'; // საჯარო web-გასაღები (src/firebase.ts)
+export const IDENTITY = process.env.IDENTITY_URL || 'https://identitytoolkit.googleapis.com';
+let bearer = '';
+export const setToken = (t) => (bearer = t);
+
+/** Firebase Authentication REST. აბრუნებს { idToken, localId } ან შეცდომას .code-ით. */
+export async function identity(action, body) {
+  const res = await fetch(`${IDENTITY}/v1/accounts:${action}?key=${API_KEY}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, returnSecureToken: true }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const json = await res.json();
+  if (res.ok) return json;
+  const err = new Error(`Firebase Auth: ${json.error?.message}`);
+  err.code = String(json.error?.message || '').split(' ')[0];
+  throw err;
+}
+export const SYNC_EMAIL = 'rs-sync@users.doc.imed.com.ge';
+/** სინქრონიზაციის ანგარიშით შესვლა — საჭიროა მას შემდეგ, რაც ბაზა დახურულია. */
+export async function signIn(password) {
+  setToken((await identity('signInWithPassword', { email: SYNC_EMAIL, password })).idToken);
+}
+
 const enc = (v) => {
   if (v === null || v === undefined) return { nullValue: null };
   if (typeof v === 'boolean') return { booleanValue: v };
@@ -24,7 +49,7 @@ const obj = (d) => ({ id: d.name.split('/').pop(), ...Object.fromEntries(Object.
 async function req(method, url, body) {
   const res = await fetch(url, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(bearer && { Authorization: `Bearer ${bearer}` }) },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   });
@@ -82,7 +107,7 @@ export async function patch(col, id, data, mustExist = true) {
 export async function uploadPdf(path, bytes, anonKey) {
   const res = await fetch(`${SUPABASE}/storage/v1/object/documents/${path}`, {
     method: 'POST',
-    headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'Content-Type': 'application/pdf', 'x-upsert': 'true' },
+    headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'Content-Type': 'application/pdf', 'x-upsert': 'false' },
     body: bytes,
     signal: AbortSignal.timeout(60_000),
   });

@@ -1,0 +1,35 @@
+name: Security rules
+
+on:
+  push:
+    paths: ['firestore.rules', 'src/services/**', 'src/firebase.ts', 'scripts/security/**', 'scripts/rs-sync/store.mjs', 'tests/**', '.github/workflows/security.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Emulator tests
+        run: |
+          set -o pipefail
+          npx --yes firebase-tools@16 emulators:exec --only auth,firestore --project carwashdocflow \
+            "node --test tests/security.test.mjs" 2>&1 | tee out.txt || {
+              # ლოგი საჯაროდ მხოლოდ ანოტაციებში ჩანს (მონაცემები აქ გამოგონილია)
+              grep -aE '✖|not ok|Error|error:|expected|actual|L[0-9]+:' out.txt | head -9 | sed 's/^/::error::/'
+              exit 1
+            }

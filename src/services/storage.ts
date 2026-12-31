@@ -13,7 +13,7 @@ export function humanFileSize(bytes: number): string {
 async function upload(path: string, body: File | Blob, contentType: string): Promise<string> {
   const { error } = await supabase.storage.from(SUPABASE_BUCKET).upload(path, body, {
     contentType,
-    upsert: true,
+    upsert: false, // ყველა path უნიკალურია; გადაწერის უფლება საჯარო გასაღებს აღარ აქვს
   });
   if (error) throw error;
   const { data } = supabase.storage.from(SUPABASE_BUCKET).getPublicUrl(path);

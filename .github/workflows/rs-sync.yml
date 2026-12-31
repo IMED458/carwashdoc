@@ -1,7 +1,7 @@
 name: RS.GE Sync
 
 # RS.GE-დან მიღებული ზედნადებებისა და ანგარიშ-ფაქტურების წამოღება Firestore-ში.
-# Secrets: RS_SERVICE_USER, RS_SERVICE_PASSWORD (Settings → Secrets and variables → Actions).
+# Secrets: RS_SERVICE_USER, RS_SERVICE_PASSWORD, FIREBASE_SYNC_PASSWORD (Settings → Secrets and variables → Actions).
 on:
   schedule:
     - cron: '17,47 * * * *'
@@ -41,6 +41,7 @@ jobs:
         env:
           RS_SERVICE_USER: ${{ secrets.RS_SERVICE_USER }}
           RS_SERVICE_PASSWORD: ${{ secrets.RS_SERVICE_PASSWORD }}
+          FIREBASE_SYNC_PASSWORD: ${{ secrets.FIREBASE_SYNC_PASSWORD }}
       # GitHub საჯარო რეპოში განრიგს თიშავს 60 დღის უმოქმედობის შემდეგ.
       - name: Keep schedule enabled
         if: github.event_name == 'schedule'

@@ -333,7 +333,8 @@ export async function recordSignature(
     signedHash: data.signedHash,
   });
   if (status === 'signed' && req.expenseId) {
-    await addItem('documents', {
+    // ID ფიქსირებულია: ორმაგი დაჭერა მეორე ასლს ვერ შექმნის (წესს firestore.rules ამოწმებს).
+    await setItem('documents', `sign-${requestId}-${data.signedHash.slice(0, 12)}`, {
       expenseId: req.expenseId,
       docType: req.docType || 'other',
       docNumber: `SIGN-${requestId.slice(0, 8)}`,

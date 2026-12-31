@@ -1,12 +1,76 @@
 rules_version = '2';
 
-// აპლიკაცია იყენებს Firestore-ზე დაფუძნებულ საკუთარ ავტორიზაციას (Firebase Auth-ის გარეშე),
-// ამიტომ კლიენტს სჭირდება პირდაპირი წვდომა. ეს წესები ჩააგდეთ Firebase Console-ში:
-// Firestore Database → Rules → Publish.
+// ბაზა დახურულია: მონაცემებს ხედავს მხოლოდ შესული და აქტიური მომხმარებელი.
+// `members/{Firebase Auth uid}` = { userId, role, isActive } — უფლებების ერთადერთი წყარო;
+// წერს მხოლოდ ადმინი, ამიტომ თვითნებურად დარეგისტრირებულ ანგარიშს არაფერზე აქვს წვდომა.
+// ტესტები: tests/security.test.mjs
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if true;
+    function me() {
+      return get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
+    }
+    function isMember() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && me().isActive == true;
+    }
+    function hasRole(roles) { return isMember() && me().role in roles; }
+    function isAdmin() { return hasRole(['admin']); }
+    // 'sync' — RS.GE სინქრონიზაციის ანგარიში (scripts/rs-sync).
+    function canEdit() { return hasRole(['admin', 'manager', 'accountant', 'uploader', 'sync']); }
+
+    match /members/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if isAdmin();
+    }
+    match /users/{id} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+    // მომხმარებლის სახელი → შესვლის მისამართი. სიის ნახვა აკრძალულია.
+    match /logins/{name} {
+      allow get: if true;
+      allow list, write: if isAdmin();
+    }
+
+    match /{col}/{id} {
+      allow read: if isMember() && col in ['expenses', 'payments', 'suppliers', 'documents', 'categories', 'costEstimates',
+        'comments', 'statusHistory', 'payroll', 'settings', 'rsWaybills', 'signatureRequests', 'signTokens', 'signAudit'];
+      allow write: if canEdit() && col in ['expenses', 'payments', 'suppliers', 'documents', 'categories', 'costEstimates',
+        'comments', 'statusHistory', 'payroll', 'settings', 'rsWaybills', 'signatureRequests', 'signTokens', 'signAudit'];
+    }
+
+    // --- საჯარო ხელმოწერის ბმული (#/sign/{token}) — ავტორიზაციის გარეშე ---
+    // ID-ები შემთხვევითია და სიის ნახვა დახურულია: წვდომა აქვს მხოლოდ ბმულის მფლობელს.
+    match /signTokens/{token} {
+      allow get: if true;
+      allow update: if resource.data.used == false
+        && request.resource.data.used == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used']);
+    }
+    match /signatureRequests/{id} {
+      allow get: if resource.data.status != 'draft';
+      allow update: if resource.data.status in ['sent', 'opened', 'partially_signed']
+        && request.resource.data.status in ['sent', 'opened', 'partially_signed', 'signed', 'declined']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recipients', 'status', 'signedUrl', 'signedHash'])
+        && request.resource.data.recipients.size() == resource.data.recipients.size()
+        && request.resource.data.get('signedUrl', '').matches('^(https://sskhqvdukxqotssfdlgv[.]supabase[.]co/storage/v1/object/public/documents/.*)?$');
+    }
+    match /signAudit/{id} {
+      allow create: if exists(/databases/$(database)/documents/signatureRequests/$(request.resource.data.requestId))
+        && request.resource.data.keys().hasOnly(['requestId', 'recipientId', 'action', 'meta', 'ua', 'at'])
+        && request.resource.data.action in ['opened', 'signed', 'declined'];
+    }
+    // ხელმოწერის დასრულებისას დოკუმენტი ხარჯს თავისით ებმება — ზუსტად ერთხელ და მხოლოდ ამ ხელმოწერით.
+    match /documents/{id} {
+      function signed() {
+        return get(/databases/$(database)/documents/signatureRequests/$(request.resource.data.signatureRequestId)).data;
+      }
+      allow create: if signed().status == 'signed'
+        && id == 'sign-' + request.resource.data.signatureRequestId + '-' + signed().signedHash[0:12]
+        && request.resource.data.expenseId == signed().expenseId
+        && request.resource.data.fileUrl == signed().signedUrl
+        && request.resource.data.amount == 0;
     }
   }
 }

@@ -4,7 +4,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User } from '../types';
 import {
-  ensureBootstrapAdmin,
   restoreSession,
   login as loginService,
   logout as logoutService,
@@ -35,7 +34,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     (async () => {
       try {
-        await withTimeout(ensureBootstrapAdmin().catch(() => {}), 8000, undefined);
         const restored = await withTimeout(
           restoreSession().catch(() => null),
           8000,
