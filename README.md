@@ -21,8 +21,6 @@ npm run dev
 
 პირველ გაშვებაზე ავტომატურად იქმნება ერთი ადმინისტრატორი:
 
-- **მომხმარებელი:** `imedo`
-- **პაროლი:** `imed458`
 
 დანარჩენ მომხმარებლებს ადმინი ქმნის აპლიკაციიდან — **პარამეტრები → მომხმარებელთა მართვა**.
 
@@ -43,3 +41,15 @@ npm run build
 - Secrets (Settings → Secrets and variables → Actions): `RS_SERVICE_USER`, `RS_SERVICE_PASSWORD`
 - ტესტები: `node --test scripts/rs-sync/sync.test.mjs scripts/rs-sync/reconcile.test.mjs scripts/rs-sync/gaps.test.mjs`
 - რეპო საჯაროა, შესაბამისად Actions-ის ლოგიც: სკრიპტი მხოლოდ რაოდენობებს ბეჭდავს.
+- `FIREBASE_SYNC_PASSWORD` — სინქრონიზაციის საკუთარი ანგარიში, საჭიროა ბაზის დახურვის შემდეგ.
+
+## უსაფრთხოება
+
+შესვლა — Firebase Authentication (Email/Password), უფლებები — `members/{uid}`, წესები — `firestore.rules`.
+წესები ხელით ქვეყნდება: Firebase Console → Firestore → Rules. ტესტები: `.github/workflows/security.yml`.
+
+პირველი ჩართვის რიგი (სხვა რიგით მომხმარებლები ვერ შევლენ):
+1. Console → Authentication → Email/Password ჩართვა
+2. `node scripts/security/migrate.mjs run <ფაილი>` — ანგარიშები არსებული ჰეშებიდან, პაროლები უცვლელია
+3. `FIREBASE_SYNC_PASSWORD` secret
+4. `firestore.rules` გამოქვეყნება, შემდეგ `migrate.mjs check`
