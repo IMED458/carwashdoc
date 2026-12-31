@@ -19,7 +19,7 @@ const denied = (p) => assert.rejects(p, (e) => e.code === 'permission-denied' ||
 before(async () => {
   await mkdir('tests/.tmp', { recursive: true });
   await build({
-    stdin: { contents: "export * as auth from './src/services/auth'; export * as fs from './src/services/firestore'; export * as sign from './src/services/signatures'; export { app, auth as fbAuth, db } from './src/firebase';", resolveDir: process.cwd() },
+    stdin: { contents: "export * as auth from './src/services/auth'; export * as fs from './src/services/firestore'; export * as sign from './src/services/signatures'; export * as rs from './src/services/rsApprove'; export { app, auth as fbAuth, db } from './src/firebase';", resolveDir: process.cwd() },
     bundle: true, format: 'esm', platform: 'node', packages: 'external', outfile: 'tests/.tmp/app.mjs',
     define: { 'import.meta.env': '{"VITE_FIREBASE_EMULATOR":"1"}' },
   });
@@ -148,4 +148,26 @@ test('RS.GE სინქრონიზაცია საკუთარი ა
   await denied(store.patch('users', 'c', { role: 'admin' }));
   await denied(store.list('members'));
   store.setToken('');
+});
+
+test('RS.GE რიგიდან დადასტურება და მიბმა რეალური წესებით; მნახველი ვერ ადასტურებს', async () => {
+  await app.auth.login('imedo', 'parol1');
+  const detail = JSON.stringify({ goods: [{ name: 'მილი', quantity: 2, unit: 'ც', amount: 118 }], extra: [], vat: 18, vatPayer: true });
+  const base = { kind: 'waybill', number: '77', sellerTin: '205000001', sellerName: 'შპს მილი', amount: 118, date: '2026-12-01', state: 'review', detail };
+  const ctx = { suppliers: [], expenses: [], payments: [], categories: [], userName: 'იმედო' };
+  await app.fs.setItem('rsWaybills', 'q1', base);
+  await app.fs.setItem('rsWaybills', 'q2', { ...base, number: '78' });
+  await app.rs.approveAsExpense({ id: 'q1', ...base }, ctx, { id: 'k1', name: 'რკინეული', plannedBudget: 0 });
+  const e = await app.fs.getItem('expenses', 'rs-q1');
+  assert.deepEqual([e.title, e.amountWithVat, e.vat, e.category, e.supplier, e.status], ['მილი', 118, 18, 'რკინეული', 'შპს მილი', 'Payment To Clarify']);
+  assert.equal((await app.fs.getItem('payments', 'rs-q1')).status, 'pending');
+  assert.equal((await app.fs.getItem('suppliers', 'rs-205000001')).taxId, '205000001');
+  assert.deepEqual([(await app.fs.getItem('rsWaybills', 'q1')).state, (await app.fs.getItem('rsWaybills', 'q1')).needsPdf], ['imported', true]);
+  await app.fs.setItem('expenses', 'm1', { title: 'ხელით', amountWithVat: 118, vat: 0 });
+  await app.rs.linkToExpense({ id: 'q2', ...base, number: '78' }, { id: 'm1', title: 'ხელით', amountWithVat: 118, vat: 0 }, ctx);
+  const m = await app.fs.getItem('expenses', 'm1');
+  assert.deepEqual([m.title, m.vat, m.invoiceNumber], ['ხელით', 18, '78']);
+  assert.equal((await app.fs.getItem('rsWaybills', 'q2')).state, 'linked');
+  await app.auth.login('mnaxveli', 'nnn');
+  await denied(app.rs.approveAsExpense({ id: 'q2', ...base }, ctx));
 });

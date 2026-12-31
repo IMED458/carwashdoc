@@ -172,10 +172,15 @@ export interface RsWaybill {
   date: string;
   state: 'imported' | 'linked' | 'review' | 'ignored' | 'cancelled';
   expenseId?: string;
+  /** ფაქტურა რამდენიმე ხარჯსაც ფარავს — ID-ები მძიმით. */
+  expenseIds?: string;
   candidateExpenseId?: string;
-  reason?: 'similar' | 'zero' | 'correction';
-  /** მომხმარებლის გადაწყვეტილება — ასრულებს შემდეგი სინქრონიზაცია. */
-  decision?: 'import' | 'link' | '';
+  reason?: 'new' | 'similar' | 'correction';
+  /** JSON: საქონელი, დღგ — იხ. fromLedger (scripts/rs-sync/logic.mjs). */
+  detail?: string;
+  rsStatus?: number;
+  /** დადასტურების შემდეგ PDF-ს შემდეგი სინქრონიზაცია ამატებს. */
+  needsPdf?: boolean;
   updatedAt?: string;
 }
 
@@ -186,7 +191,9 @@ export interface RsSyncState {
   lastError?: string;
   lastFound?: number;
   lastInvoices?: number;
-  lastImported?: number;
+  lastQueued?: number;
+  /** მიმწოდებლები, რომელთა დოკუმენტები ყოველთვის პირადია — კოდები მძიმით. */
+  ignoredTins?: string;
   lastLinked?: number;
 }
 

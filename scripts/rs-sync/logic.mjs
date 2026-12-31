@@ -121,10 +121,22 @@ export function fillGaps(expense, docs, vatTotal) {
   return Object.fromEntries(Object.entries(patch).filter(([, v]) => v));
 }
 
+/** ჟურნალის ჩანაწერი. `detail` — ყველაფერი, რაც დადასტურებისას ხარჯის შესაქმნელად დაგვჭირდება. */
 export const ledgerOf = (d, state, extra, now) => ({
   kind: d.kind, number: d.number, sellerTin: d.sellerTin, sellerName: d.sellerName,
-  amount: d.amount, date: d.date, rsStatus: d.status, state, updatedAt: now, ...extra,
+  amount: d.amount, date: d.date, rsStatus: d.status, state, updatedAt: now,
+  detail: JSON.stringify({ goods: d.goods, extra: d.extra || [], vat: d.vat, vatPayer: !!d.vatPayer }),
+  ...extra,
 });
+
+/** ჟურნალის ჩანაწერიდან დოკუმენტის აღდგენა (buildRecords/documentOf-ისთვის). */
+export const fromLedger = (row) => ({
+  key: row.id, kind: row.kind || 'waybill', number: row.number, sellerTin: row.sellerTin, sellerName: row.sellerName,
+  amount: row.amount, date: row.date, status: row.rsStatus, goods: [], extra: [], vat: 0, vatPayer: false,
+  ...JSON.parse(row.detail || '{}'),
+});
+
+export const documentIdOf = (key, expenseId) => `rs-${key}-${expenseId}`.slice(0, 200);
 
 /** დროის დაყოფა ფანჯრებად (RS.GE ზედნადებებზე მაქს. 72 საათს უშვებს). */
 export function windows(from, to, hours = 72) {

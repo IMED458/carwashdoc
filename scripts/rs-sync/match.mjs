@@ -25,15 +25,18 @@ export function findSupplier(suppliers, tin, name) {
   return key ? suppliers.find((s) => !digits(s.taxId) && nameKey(s.name) === key) : undefined;
 }
 
-/** ხარჯის შესადარებელი სახე: ყველა შესაძლო თანხა (ზოგ ხარჯში საკომისიოც ჩათვლილია) და თარიღი. */
-export function toCandidate(expense, payments) {
+/**
+ * ხარჯის შესადარებელი სახე: ყველა შესაძლო თანხა (ზოგ ხარჯში საკომისიოც ჩათვლილია) და თარიღი.
+ * linked — უკვე მიბმული ზედნადებების ჯამი: ვადარებთ მხოლოდ დარჩენილს.
+ */
+export function toCandidate(expense, payments, linked = 0) {
   const own = payments.filter((p) => p.expenseId === expense.id);
   const paid = own.filter((p) => (p.status || 'approved') === 'approved').reduce((s, p) => s + Number(p.amount || 0), 0);
   const total = Number(expense.amountWithVat ?? expense.amount ?? 0);
   const dates = own.map((p) => p.paymentDate || p.date).filter(Boolean).sort();
   return {
     expense,
-    amounts: [...new Set([cents(total), cents(paid)])].filter((n) => n > 0),
+    amounts: [...new Set([cents(total), cents(paid)])].map((n) => n - cents(linked)).filter((n) => n > 0),
     date: expense.invoiceDate || dates[0] || '',
   };
 }
@@ -70,7 +73,12 @@ export function matchWaybills(docs, candidates) {
   };
   for (const c of candidates) {
     const hit = left.filter((d) => bareNumber(d.number) && bareNumber(d.number) === bareNumber(c.expense.invoiceNumber));
-    if (hit.length) take(hit, c);
+    if (!hit.length) continue;
+    take(hit, c);
+    // ნომერი ხშირად მხოლოდ ერთი რეისისაა ჩაწერილი — დანარჩენი თანხა კვლავ ეძებს თავის ზედნადებებს.
+    const covered = hit.reduce((s, d) => s + cents(d.amount), 0);
+    c.amounts = c.amounts.map((n) => n - covered).filter((n) => n > 0);
+    if (c.amounts.length) open.add(c);
   }
   for (const c of [...open]) {
     const same = left.filter((d) => c.amounts.includes(cents(d.amount)) && near(d.date, c.date, 15));

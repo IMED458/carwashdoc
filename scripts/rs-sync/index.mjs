@@ -1,5 +1,7 @@
 /**
  * RS.GE → Firestore სინქრონიზაცია: მიღებული ზედნადებები და ანგარიშ-ფაქტურები.
+ * ახალ ხარჯს თვითონ არასდროს ქმნის: აყენებს რიგში (`rsWaybills`, state 'review') და მომხმარებელი წყვეტს,
+ * სამრეცხაოსია თუ პირადი (src/services/rsApprove.ts). უკვე არსებულ ხარჯს დოკუმენტს თავისით აბამს.
  * უშვებს .github/workflows/rs-sync.yml.
  * ⚠️ რეპო საჯაროა და Actions-ის ლოგიც საჯაროა: აქ იბეჭდება მხოლოდ რაოდენობები.
  */
@@ -10,7 +12,7 @@ import { createClient, ping, RsError } from './rs.mjs';
 import * as store from './store.mjs';
 import { digits, findSupplier, matchInvoice, matchWaybills, nameKey, toCandidate } from './match.mjs';
 import {
-  buildRecords, classifyInvoice, classifyWaybill, documentOf, fillGaps, label, ledgerOf, round2, waybillVat, windows, STATUS_CORRECTION,
+  classifyInvoice, classifyWaybill, documentIdOf, documentOf, fillGaps, label, ledgerOf, round2, waybillVat, windows, STATUS_CORRECTION,
 } from './logic.mjs';
 
 const DAY = 86_400_000;
@@ -23,11 +25,11 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
   const rs = createClient(su, sp);
   if (!(await rs.check())) throw new RsError(`RS.GE-მ სერვის-მომხმარებელი არ მიიღო. ${await rs.explainRejection()}.`);
 
-  const [ledgerRows, suppliers, expenses, payments, categories, state] = await Promise.all([
-    store.list('rsWaybills'), store.list('suppliers'), store.list('expenses'), store.list('payments'), store.list('categories'), store.get('settings', 'rsSync'),
+  const [ledgerRows, suppliers, expenses, payments, state] = await Promise.all([
+    store.list('rsWaybills'), store.list('suppliers'), store.list('expenses'), store.list('payments'), store.get('settings', 'rsSync'),
   ]);
   const ledger = new Map(ledgerRows.map((r) => [r.id, r]));
-  const count = { imported: 0, linked: 0, review: 0, changed: 0, failed: 0 };
+  const count = { linked: 0, ignored: 0, review: 0, changed: 0, failed: 0 };
 
   // საწყისი თარიღი: მითითებული, ან პროგრამაში არსებული პირველი ჩანაწერიდან 15 დღით ადრე.
   const lookback = new Date(today.getTime() - LOOKBACK_DAYS * DAY);
@@ -50,7 +52,7 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
   const note = (expenseId, text) =>
     store.create('comments', `rs-${randomUUID()}`, { expenseId, userName: 'RS.GE', userRole: 'viewer', text, createdAt: now });
   const save = async (d, st, extra = {}) => {
-    const row = ledgerOf(d, st, { decision: '', ...extra }, now);
+    const row = ledgerOf(d, st, extra, now);
     await store.patch('rsWaybills', d.key, row, false);
     ledger.set(d.key, { id: d.key, ...row });
   };
@@ -74,17 +76,19 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
     const patch = { ...(digits(s.taxId) ? {} : { taxId: d.sellerTin }), ...(vatPayer && !s.paysVat ? { paysVat: true } : {}) };
     if (Object.keys(patch).length && (await store.patch('suppliers', s.id, patch))) Object.assign(s, patch);
   }
-  async function attach(d, expenseId) {
-    let file = null;
-    if (d.kind === 'waybill' && anonKey) {
-      try {
-        const pdf = await rs.pdf(d.key);
-        if (pdf) file = { url: await store.uploadPdf(`documents/${expenseId}/${randomUUID()}.pdf`, pdf, anonKey), size: `${Math.round(pdf.length / 1024)} KB` };
-      } catch {
-        count.noPdf = (count.noPdf || 0) + 1; // PDF-ის გამო რეგისტრაცია არ უნდა ჩავარდეს
-      }
+  /** ზედნადების PDF; null თუ ვერ მოხერხდა — მის გამო რეგისტრაცია არ უნდა ჩავარდეს. */
+  async function pdfOf(key, expenseId) {
+    try {
+      const pdf = await rs.pdf(key);
+      return pdf && { url: await store.uploadPdf(`documents/${expenseId}/${randomUUID()}.pdf`, pdf, anonKey), size: `${Math.round(pdf.length / 1024)} KB` };
+    } catch {
+      count.noPdf = (count.noPdf || 0) + 1;
+      return null;
     }
-    await store.create('documents', `rs-${d.key}-${expenseId}`.slice(0, 200), documentOf(d, expenseId, file, now));
+  }
+  async function attach(d, expenseId) {
+    const file = d.kind === 'waybill' && anonKey ? await pdfOf(d.key, expenseId) : null;
+    await store.create('documents', documentIdOf(d.key, expenseId), documentOf(d, expenseId, file, now));
   }
   async function link(docs, expenseIds) {
     for (const expenseId of expenseIds) {
@@ -102,21 +106,14 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
       count.linked++;
     }
   }
-  async function importNew(d) {
-    const rec = buildRecords(d, { suppliers, expenses, categories, sellerPaysVat: d.vatPayer, now });
-    // ჟურნალი ბოლოს იწერება: შუაში გაწყვეტისას შემდეგი გაშვება უსაფრთხოდ დაასრულებს (ID-ები ფიქსირებულია).
-    if (rec.supplier) {
-      await store.create('suppliers', rec.supplier.id, rec.supplier.data);
-      suppliers.push({ id: rec.supplier.id, ...rec.supplier.data });
-    } else await enrichSupplier(d, d.vatPayer);
-    await store.create('expenses', rec.expense.id, rec.expense.data);
-    await store.create('payments', rec.payment.id, rec.payment.data);
-    await attach(d, rec.expense.id);
-    expenses.push({ id: rec.expense.id, ...rec.expense.data });
-    await save(d, 'imported', { expenseId: rec.expense.id, expenseIds: rec.expense.id });
-    count.imported++;
-  }
+  /** რიგში ჩაყენება. მუდმივად გამოტოვებული მიმწოდებელი რიგშიც არ ხვდება. */
+  const ignoredTins = new Set(String(state?.ignoredTins || '').split(',').filter(Boolean));
   async function toReview(d, reason, candidate) {
+    if (ignoredTins.has(digits(d.sellerTin))) {
+      await save(d, 'ignored');
+      count.ignored++;
+      return;
+    }
     await save(d, 'review', { reason, candidateExpenseId: candidate || '' });
     count.review++;
   }
@@ -131,13 +128,10 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
     } else if (prev.state === 'linked') {
       for (const id of String(prev.expenseIds || prev.expenseId).split(',')) await note(id, `⚠️ ${label(d)} RS.GE-ზე გაუქმდა ან ჩანაცვლდა — გადაამოწმეთ.`);
     }
-    await save({ ...d, ...pickHead(prev) }, 'cancelled', { expenseId: prev.expenseId || '', expenseIds: prev.expenseIds || '' });
+    await store.patch('rsWaybills', d.key, { state: 'cancelled', rsStatus: d.status, updatedAt: now });
+    prev.state = 'cancelled';
     count.changed++;
   }
-  const pickHead = (r) => ({ sellerTin: r.sellerTin, sellerName: r.sellerName, amount: r.amount });
-  const decided = (kind) => [...ledger.values()].filter((r) => r.state === 'review' && r.decision && (r.kind || 'waybill') === kind);
-  /** მომხმარებლის გადაწყვეტილება „განსახილველ" დოკუმენტზე. */
-  const decide = (d, r) => (r.decision === 'link' && r.expenseId ? link([d], [r.expenseId]) : importNew(d));
 
   // --- ზედნადებები -----------------------------------------------------------
   const units = await rs.unitNames().catch(() => new Map());
@@ -158,8 +152,6 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
   for (const [a, b] of windows(wPlan.from, today)) {
     for (const w of await rs.listBuyer(a, b)) if (w.id) heads.set(String(w.id), { ...w, key: String(w.id), kind: 'waybill' });
   }
-  for (const r of decided('waybill')) await guard(async () => decide(await waybillDoc({ ...r, key: r.id, kind: 'waybill', status: r.rsStatus }), r));
-
   const fresh = [];
   for (const h of heads.values()) {
     const prev = ledger.get(h.key);
@@ -167,7 +159,9 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
     if (!prev) {
       if (kind === 'import') fresh.push(h); // გაუაქტიურებელს შემდეგ გაშვებაზე შევამჩნევთ
     } else if (kind === 'void' && prev.state !== 'cancelled') await guard(() => voided(h, prev));
-    else if (kind === 'import' && ['imported', 'linked'].includes(prev.state) && !same(h.amount, prev.amount)) await guard(() => amountChanged(h, prev));
+    else if (kind === 'import' && !same(h.amount, prev.amount)) {
+      await guard(async () => (['review', 'ignored'].includes(prev.state) ? save(await waybillDoc(h), prev.state) : amountChanged(h, prev)));
+    }
   }
   async function amountChanged(h, prev) {
     const text = `${label(h)}: თანხა RS.GE-ზე შეიცვალა ${prev.amount} → ${h.amount} ₾`;
@@ -185,21 +179,22 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
     count.changed++;
   }
 
-  const taken = (kind) =>
-    new Set([...ledger.values()].filter((r) => (r.kind || 'waybill') === kind && ['linked', 'imported'].includes(r.state)).flatMap((r) => String(r.expenseIds || r.expenseId || '').split(',')));
+  const linkedRows = (kind) => [...ledger.values()].filter((r) => (r.kind || 'waybill') === kind && ['linked', 'imported'].includes(r.state));
+  const idsOf = (r) => String(r.expenseIds || r.expenseId || '').split(',').filter(Boolean);
   const groups = new Map();
   for (const h of fresh) groups.set(h.sellerTin, [...(groups.get(h.sellerTin) || []), h]);
   for (const docs of groups.values()) {
-    const used = taken('waybill');
-    const open = expenses.filter((e) => e.source !== 'rs' && !used.has(e.id) && sameSupplier(e, docs[0])).map((e) => toCandidate(e, payments));
+    const already = (id) => sum(linkedRows('waybill').filter((r) => idsOf(r).includes(id)), (r) => r.amount);
+    const open = expenses
+      .filter((e) => e.source !== 'rs' && sameSupplier(e, docs[0]))
+      .map((e) => toCandidate(e, payments, already(e.id)))
+      .filter((c) => c.amounts.length);
     const actions = matchWaybills(docs.map((d) => ({ ...d, id: d.key })), open);
     const links = new Map();
     for (const h of docs.sort((a, b) => a.date.localeCompare(b.date))) {
       const a = actions.get(h.key);
       if (a.action === 'link') links.set(a.expenseId, [...(links.get(a.expenseId) || []), h]);
-      else if (a.action === 'review') await guard(() => toReview(h, 'similar', a.expenseId));
-      else if (!(h.amount > 0)) await guard(() => toReview(h, 'zero'));
-      else await guard(async () => importNew(await waybillDoc(h)));
+      else await guard(async () => toReview(await waybillDoc(h), a.action === 'review' ? 'similar' : 'new', a.expenseId));
     }
     for (const [expenseId, list] of links) {
       await guard(async () => {
@@ -223,8 +218,6 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
       const vat = sum(goods, (g) => g.vat);
       return { ...h, sellerTin: seller.tin, sellerName: seller.name, goods, vat, vatPayer: vat > 0, amount: sum(goods, (g) => g.amount) };
     };
-    for (const r of decided('invoice')) await guard(async () => decide(await invoiceDoc({ ...r, key: r.id, status: r.rsStatus }), r));
-
     const list = new Map();
     for (const [a, b] of windows(iPlan.from, today, 30 * 24)) for (const i of await inv.list(a, b)) list.set(`f${i.id}`, { ...i, key: `f${i.id}`, kind: 'invoice' });
     invoicesSeen = list.size;
@@ -244,13 +237,19 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
         const nums = new Set(waybillNumbers.map((n) => digits(n).replace(/^0+/, '')).filter(Boolean));
         const covered = [...ledger.values()].filter((r) => (r.kind || 'waybill') === 'waybill' && nums.has(digits(r.number).replace(/^0+/, '')));
         if (covered.some((r) => r.state === 'review')) return; // ჯერ ზედნადები უნდა გადაწყდეს
-        const ids = [...new Set(covered.flatMap((r) => String(r.expenseIds || r.expenseId || '').split(',')).filter(Boolean))];
+        const ids = [...new Set(covered.flatMap(idsOf))];
         if (ids.length) return link([d], ids);
-        const used = taken('invoice');
+        if (covered.length && covered.every((r) => r.state === 'ignored')) {
+          count.ignored++;
+          return save(d, 'ignored'); // პირადი შესყიდვის ფაქტურაც პირადია
+        }
+        // გამყიდველმა ზედნადები არ მიუთითა, მაგრამ იგივე თანხის ზედნადები რიგში დგას → ველოდებით გადაწყვეტილებას.
+        if ([...ledger.values()].some((r) => r.state === 'review' && r.kind !== 'invoice' && r.sellerTin === d.sellerTin && same(r.amount, d.amount))) return;
+        const used = new Set(linkedRows('invoice').flatMap(idsOf));
         const m = matchInvoice({ ...d, waybillNumbers }, expenses.filter((e) => !used.has(e.id) && sameSupplier(e, d)).map((e) => toCandidate(e, payments)));
         if (m.action === 'link') return link([d], m.expenseIds);
         if (m.action === 'review') return toReview(d, 'similar', m.expenseIds[0]);
-        return d.amount > 0 ? importNew(d) : toReview(d, 'zero');
+        return toReview(d, 'new');
       });
     }
   } catch (e) {
@@ -258,8 +257,19 @@ export async function run({ su, sp, anonKey, today = new Date() }) {
     console.error(`ანგარიშ-ფაქტურები: ${e.name} ${e.code || ''}`);
   }
 
+  // მომხმარებლის დადასტურებულ ხარჯებს PDF აქ ემატება (ბრაუზერს RS.GE-ზე წვდომა არ აქვს).
+  if (anonKey) {
+    for (const r of [...ledger.values()].filter((x) => x.needsPdf)) {
+      await guard(async () => {
+        const file = r.kind === 'waybill' ? await pdfOf(r.id, r.expenseId) : null;
+        if (file) await store.patch('documents', documentIdOf(r.id, r.expenseId), { fileUrl: file.url, fileSize: file.size, comment: '' });
+        if (file || r.kind !== 'waybill') await store.patch('rsWaybills', r.id, { needsPdf: false });
+      });
+    }
+  }
+
   await store.patch('settings', 'rsSync', {
-    lastRunAt: now, lastSuccessAt: now, lastFound: heads.size, lastInvoices: invoicesSeen, lastImported: count.imported, lastLinked: count.linked,
+    lastRunAt: now, lastSuccessAt: now, lastFound: heads.size, lastInvoices: invoicesSeen, lastQueued: count.review, lastLinked: count.linked,
     lastError: [count.failed ? `${count.failed} დოკუმენტი ვერ დამუშავდა — შემდეგ გაშვებაზე განმეორდება.` : '', invoiceError].filter(Boolean).join(' '),
     // თუ რამე ჩავარდა, იგივე პერიოდი თავიდან უნდა გაიაროს.
     ...(wPlan.full && !failedBefore ? { coveredFrom: start.toISOString() } : {}),

@@ -17,6 +17,7 @@ import { useAuth } from './context/AuthContext';
 import { useCollection, useDocState } from './hooks/useFirestore';
 import { addItem, updateItem, deleteItem, setItem } from './services/firestore';
 import { planReconcile } from './services/rsReconcile.mjs';
+import { approveAsExpense, linkToExpense } from './services/rsApprove';
 import { uploadFileTo, deleteStorageFolder } from './services/storage';
 import { DEFAULT_BUDGET, DEFAULT_EXPENSE_CATEGORIES, canEdit } from './data/defaults';
 import {
@@ -328,8 +329,27 @@ export default function App() {
     }
   };
 
-  const updateRsWaybill = (id: string, patch: Partial<RsWaybill>) =>
-    updateItem('rsWaybills', id, { ...patch, updatedAt: nowIso() }).catch(fail);
+  const rsContext = { suppliers, expenses, payments, categories: categoriesRaw, userName: currentUser.name };
+  /** რიგრიგობით: ერთი მიმწოდებლის რამდენიმე დოკუმენტმა მიმწოდებელი ორჯერ არ უნდა შექმნას (ID ფიქსირებულია). */
+  const approveRs = async (rows: RsWaybill[], category?: Category) => {
+    try {
+      for (const row of rows) await approveAsExpense(row, rsContext, category);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const linkRs = (row: RsWaybill, expense: Expense) => linkToExpense(row, expense, rsContext).catch(fail);
+  const setRsState = (ids: string[], state: 'review' | 'ignored') =>
+    Promise.all(ids.map((id) => updateItem('rsWaybills', id, { state, updatedAt: nowIso() }))).then(() => undefined).catch(fail);
+  /** მთელი მიმწოდებელი პირადია: რაც რიგში დგას — გადავა, ახალი კი რიგში აღარ მოხვდება. */
+  const ignoreRsSupplier = async (tin: string, ignore: boolean) => {
+    const code = tin.replace(/\D/g, '');
+    const tins = new Set((rsSync.ignoredTins || '').split(',').filter(Boolean));
+    if (ignore) tins.add(code);
+    else tins.delete(code);
+    await setItem('settings', 'rsSync', { ignoredTins: [...tins].join(',') }).catch(fail);
+    if (ignore) await setRsState(rsWaybills.filter((w) => w.state === 'review' && (w.sellerTin || '').replace(/\D/g, '') === code).map((w) => w.id), 'ignored');
+  };
 
   const deletePayment = (paymentId: string) => deleteItem('payments', paymentId).catch(fail);
 
@@ -374,6 +394,7 @@ export default function App() {
   return (
     <MainLayout
       activeTab={activeTab}
+      rsQueue={rsWaybills.filter((w) => w.state === 'review').length}
       setActiveTab={setActiveTab}
       currentUserRole={role}
       currentUserName={currentUser.name}
@@ -463,10 +484,13 @@ export default function App() {
         <WaybillsPanel
           waybills={rsWaybills}
           expenses={expenses}
+          categories={categories}
           sync={rsSync}
           canEdit={editable}
-          onUpdate={updateRsWaybill}
-          onSetStartDate={(startDate) => setItem('settings', 'rsSync', { startDate }).catch(fail)}
+          onApprove={approveRs}
+          onLink={linkRs}
+          onSetState={setRsState}
+          onIgnoreSupplier={ignoreRsSupplier}
         />
       )}
 

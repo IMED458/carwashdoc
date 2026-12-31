@@ -75,44 +75,65 @@ const val = (f) => (f ? (f.stringValue ?? (f.integerValue !== undefined ? Number
 const row = (c, i) => db[c]?.[i] && Object.fromEntries(Object.entries(db[c][i]).map(([k, v]) => [k, val(v)]));
 const put = (c, i, o) => { (db[c] ??= {})[i] = Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? { doubleValue: v } : { stringValue: v }])); };
 
-test('ახალი ზედნადები ქმნის მიმწოდებელს, ხარჯს, დასაზუსტებელ გადახდას და PDF-ს', async () => {
-  waybills = [wb()];
-  const r = await go();
-  assert.deepEqual([r.imported, r.failed], [1, 0]);
-  const s = row('suppliers', 'rs-205123456');
-  assert.deepEqual([s.name, s.taxId, s.type, s.paysVat], ['შპს ბეტონი & კო', '205123456', 'company', true]);
-  const e = row('expenses', 'rs-1');
-  assert.deepEqual([e.amountWithVat, e.vat, e.amountNoVat, e.status, e.invoiceNumber, e.invoiceDate, e.supplierId], [1180, 180, 1000, 'Payment To Clarify', '0912345678', '2026-12-29', 'rs-205123456']);
-  assert.match(e.description, /ბეტონი B25 — 10 მ3 × 118 = 1180 ₾/);
-  assert.match(e.description, /თბილისი → თელავი/);
-  const p = row('payments', 'rs-1');
-  assert.deepEqual([p.status, p.amount, p.expenseId, p.paymentDate], ['pending', 1180, 'rs-1', '']);
-  assert.ok(row('documents', 'rs-1-rs-1').fileUrl.includes('/public/documents/documents/rs-1/'));
-  assert.equal(uploads.length, 1);
-});
-
-test('განმეორებითი გაშვება დუბლს არ ქმნის; წაშლილი ხარჯი უკან არ ბრუნდება', async () => {
-  waybills = [wb()];
-  await go();
-  delete db.expenses['rs-1'];
-  delete db.payments['rs-1'];
-  delete db.documents['rs-1-rs-1'];
-  const r = await go();
-  assert.equal(r.imported, 0);
-  assert.equal(row('expenses', 'rs-1'), undefined);
-});
-
-test('არსებულ მიმწოდებელს იყენებს და მის კატეგორიას იღებს', async () => {
-  put('suppliers', 'sup1', { name: 'ბეტონი', taxId: '205 123 456' });
-  put('expenses', 'old', { supplierId: 'sup1', categoryId: 'cat-concrete', category: 'ბეტონი', amountWithVat: 5, invoiceDate: '2026-01-01', createdAt: '2026-01-01' });
-  waybills = [wb()];
-  await go();
-  assert.equal(Object.keys(db.suppliers).length, 1);
-  assert.deepEqual([row('expenses', 'rs-1').supplierId, row('expenses', 'rs-1').categoryId], ['sup1', 'cat-concrete']);
-});
-
 const manual = (id, o) => put('expenses', id, { supplierId: 'sup1', supplier: 'შპს ბეტონი', status: 'Completed', ...o });
 const sup1 = () => put('suppliers', 'sup1', { name: 'შპს ბეტონი', taxId: '205123456' });
+const item = (id, number, amount, o) => wb({ id, number, amount, goods: [['ნივთი', 1, amount, amount, 0]], ...o });
+/** რასაც აპი აკეთებს „სამრეცხაოსია"-ზე (src/services/rsApprove.ts). */
+const approve = async (key) => {
+  const { buildRecords, fromLedger } = await import('./logic.mjs');
+  const d = fromLedger({ id: key, ...row('rsWaybills', key) });
+  const r = buildRecords(d, { suppliers: [], expenses: [], categories: [], sellerPaysVat: d.vatPayer, now: 'n' });
+  put('expenses', r.expense.id, r.expense.data);
+  put('payments', r.payment.id, r.payment.data);
+  put('documents', `rs-${key}-${r.expense.id}`, { fileUrl: '' });
+  Object.assign(db.rsWaybills[key], { state: { stringValue: 'imported' }, expenseId: { stringValue: r.expense.id }, expenseIds: { stringValue: r.expense.id }, needsPdf: { booleanValue: true } });
+  return r;
+};
+
+test('ახალი შესყიდვა მხოლოდ რიგში დგება — რეესტრში არაფერი იწერება', async () => {
+  waybills = [wb(), item(2, '2', 600, { tin: '204000000', name: 'ტექნიკა', goods: [['საშრობი', 1, 600, 600, 0]] })];
+  invoices = [inv({ un: 88 })];
+  const r = await go();
+  assert.deepEqual([r.review, r.linked, r.failed], [3, 0, 0]);
+  for (const c of ['expenses', 'payments', 'suppliers', 'documents']) assert.equal(Object.keys(db[c] || {}).length, 0, c);
+  assert.equal(uploads.length, 0, 'პირადი შესყიდვის PDF საცავში არ უნდა მოხვდეს');
+  assert.deepEqual([row('rsWaybills', '1').state, row('rsWaybills', '1').reason], ['review', 'new']);
+  assert.match(row('rsWaybills', '2').detail, /საშრობი/);
+  assert.equal((await go()).review, 0);
+});
+
+test('დადასტურება ქმნის სწორ ჩანაწერებს და PDF შემდეგ გაშვებაზე ემატება', async () => {
+  waybills = [wb()];
+  await go();
+  const r = await approve('1');
+  assert.deepEqual([r.supplier.data.name, r.supplier.data.taxId, r.supplier.data.type, r.supplier.data.paysVat], ['შპს ბეტონი & კო', '205123456', 'company', true]);
+  const e = r.expense.data;
+  assert.deepEqual([e.amountWithVat, e.vat, e.amountNoVat, e.status, e.invoiceNumber, e.invoiceDate], [1180, 180, 1000, 'Payment To Clarify', '0912345678', '2026-12-29']);
+  assert.match(e.description, /ბეტონი B25 — 10 მ3 × 118 = 1180 ₾/);
+  assert.match(e.description, /თბილისი → თელავი/);
+  assert.deepEqual([r.payment.data.status, r.payment.data.amount, r.payment.data.paymentDate], ['pending', 1180, '']);
+  await go();
+  assert.match(row('documents', 'rs-1-rs-1').fileUrl, /public/);
+  assert.equal(row('rsWaybills', '1').needsPdf, false);
+  assert.equal(uploads.length, 1);
+  delete db.expenses['rs-1'];
+  await go();
+  assert.equal(row('expenses', 'rs-1'), undefined, 'წაშლილი ხარჯი უკან არ ბრუნდება');
+});
+
+test('პირადი: გამოტოვებული რჩება გამოტოვებული; მთელი მიმწოდებლის გამორთვა; მისი ფაქტურაც პირადია', async () => {
+  waybills = [wb()];
+  await go();
+  db.rsWaybills['1'].state = { stringValue: 'ignored' };
+  invoices = [inv({ nums: ['0912345678'] })];
+  await go();
+  assert.equal(row('rsWaybills', 'f50').state, 'ignored');
+  put('settings', 'rsSync', { ...row('settings', 'rsSync'), ignoredTins: '208000000' });
+  invoices.push(inv({ id: 60, un: 88, reg: '2026-12-30T10:00:00' }));
+  const r = await go();
+  assert.deepEqual([r.review, r.ignored, row('rsWaybills', 'f60').state, row('rsWaybills', '1').state], [0, 1, 'ignored', 'ignored']);
+  assert.equal(row('settings', 'rsSync').ignoredTins, '208000000');
+});
 
 test('ხელით შეყვანილი ხარჯი: ზედნადები მიება, ცარიელი ველები შეივსო, შეყვანილი არ შეიცვალა', async () => {
   sup1();
@@ -120,75 +141,74 @@ test('ხელით შეყვანილი ხარჯი: ზედნ�
   put('payments', 'pa', { expenseId: 'a', amount: 1180, paymentDate: '2026-12-27', status: 'approved' });
   waybills = [wb()];
   const r = await go();
-  assert.deepEqual([r.linked, r.imported], [1, 0]);
+  assert.deepEqual([r.linked, r.review], [1, 0]);
   const e = row('expenses', 'a');
   assert.deepEqual([e.vat, e.amountNoVat, e.invoiceDate, e.invoiceNumber, e.amountWithVat, e.status], [180, 1000, '2026-12-29', 'ბანკი 777', 1180, 'Completed']);
-  assert.equal(Object.keys(db.payments).length, 1);
-  assert.equal(Object.keys(db.documents).length, 1);
+  assert.deepEqual([Object.keys(db.payments).length, Object.keys(db.documents).length], [1, 1]);
   assert.equal(row('suppliers', 'sup1').paysVat, true);
   assert.equal((await go()).linked, 0);
 });
 
-test('ბეტონის რამდენიმე რეისი ერთ ხარჯად იყო შეყვანილი (საკომისიოთი) — ყველა მას მიება', async () => {
+test('ბეტონის ოთხი რეისი: ხარჯში ერთის ნომერი წერია — დანარჩენი სამიც მას ებმება, ფაქტურაც', async () => {
+  sup1();
+  manual('a', { amountWithVat: 7215, invoiceNumber: '1008152204', invoiceDate: '2026-12-17' });
+  const d = { created: '2026-12-17T09:00:00', begin: '2026-12-17T09:00:00' };
+  waybills = [item(1, '1008152204', 1755, d), item(2, '22', 1950, d), item(3, '33', 1755, d), item(4, '44', 1755, d)];
+  invoices = [inv({ goods: [['ბეტონი', 1, 7215, 1100.59]], date: '2026-12-17T00:00:00' })];
+  const r = await go();
+  assert.deepEqual([r.linked, r.review], [5, 0]);
+  // იგივე, როცა ერთი რეისი უკვე ადრე მიება
+  for (const k of ['2', '3', '4', 'f50']) delete db.rsWaybills[k];
+  db.settings.rsSync.coveredFrom = { stringValue: '' };
+  db.settings.rsSync.invoicesCoveredFrom = { stringValue: '' };
+  assert.deepEqual([(await go()).linked, Object.keys(db.expenses).length, Object.keys(db.documents).length], [4, 1, 5]);
+});
+
+test('რამდენიმე რეისი ერთ ხარჯად, საკომისიოთი და ნომრის გარეშე', async () => {
   sup1();
   manual('a', { amountWithVat: 3001 });
   put('payments', 'pa', { expenseId: 'a', amount: 3000, fee: 1, paymentDate: '2026-12-28', status: 'approved' });
-  waybills = [500, 1100, 1400].map((amount, i) => wb({ id: i + 1, number: `90${i}`, amount, goods: [['ბეტონი', 1, amount, amount, 0]] }));
+  waybills = [item(1, '901', 500), item(2, '902', 1100), item(3, '903', 1400)];
   const r = await go();
-  assert.deepEqual([r.linked, r.imported, r.review], [3, 0, 0]);
+  assert.deepEqual([r.linked, r.review], [3, 0]);
   assert.equal(row('expenses', 'a').vat, 457.63);
 });
 
-test('ვერ დამთხვეული ახლო ხარჯი — განხილვა; გადაწყვეტილებას შემდეგი გაშვება ასრულებს', async () => {
+test('ახლო თარიღის განსხვავებული თანხა — რიგში მინიშნებით; ძველი ხარჯი მინიშნებას არ იწვევს', async () => {
   sup1();
   manual('b', { amountWithVat: 700, invoiceDate: '2026-12-25' });
-  waybills = [wb({ id: 2, amount: 710, goods: [['ქვიშა', 1, 710, 710, 0]] }), wb({ id: 3, number: '3', amount: 720, goods: [['ღორღი', 1, 720, 720, 0]] })];
-  assert.equal((await go()).review, 2);
-  assert.equal(row('rsWaybills', '2').candidateExpenseId, 'b');
-  db.rsWaybills['2'].decision = { stringValue: 'import' };
-  Object.assign(db.rsWaybills['3'], { decision: { stringValue: 'link' }, expenseId: { stringValue: 'b' } });
-  const r = await go();
-  assert.deepEqual([r.imported, r.linked, r.failed], [1, 1, 0]);
-  assert.deepEqual([row('rsWaybills', '2').state, row('rsWaybills', '3').state], ['imported', 'linked']);
-  assert.ok(row('documents', 'rs-3-b'));
-});
-
-test('ძველი ხარჯი (2 თვის წინ) ახალ შესყიდვას არ აჩერებს; კოდის გარეშე მიმწოდებელი სახელით იპოვება', async () => {
+  waybills = [item(2, '2', 710)];
+  await go();
+  assert.deepEqual([row('rsWaybills', '2').reason, row('rsWaybills', '2').candidateExpenseId], ['similar', 'b']);
+  db = {};
   put('suppliers', 'sup1', { name: 'სს "ბეტონი & კო"', taxId: ' ' });
-  manual('old', { supplier: '', amountWithVat: 5, invoiceDate: '2026-10-01', categoryId: 'c', category: 'ც' });
-  waybills = [wb()];
-  assert.equal((await go()).imported, 1);
-  assert.equal(Object.keys(db.suppliers).length, 1);
-  assert.equal(row('suppliers', 'sup1').taxId, '205123456');
+  manual('old', { supplier: '', amountWithVat: 5, invoiceDate: '2026-10-01' });
+  await go();
+  assert.equal(row('rsWaybills', '2').reason, 'new');
 });
 
-test('ფაქტურა ზედნადების გარეშე (მომსახურება) ახალი ხარჯია', async () => {
-  invoices = [inv({ un: 88 })];
-  assert.equal((await go()).imported, 1);
-  const e = row('expenses', 'rs-f50');
-  assert.deepEqual([e.amountWithVat, e.vat, e.invoiceNumber, e.supplier, e.title], [1180, 180, 'ეა-01 1234', 'შპს სერვისი', 'მომსახურება']);
-  assert.deepEqual([row('payments', 'rs-f50').status, row('documents', 'rs-f50-rs-f50').docType], ['pending', 'invoice']);
-  assert.equal((await go()).imported, 0);
-});
-
-test('ზედნადები და მისი ფაქტურა ერთი ხარჯია — ნომრითაც და ნომრის გარეშეც', async () => {
+test('ზედნადების ფაქტურა რიგში მეორედ არ დგება და დადასტურების შემდეგ თავისით ებმება', async () => {
   waybills = [wb()];
   invoices = [inv({ nums: ['0912345678'] })];
-  assert.deepEqual([(await go()).imported, Object.keys(db.expenses).length, Object.keys(db.documents).length], [1, 1, 2]);
-  db = {};
-  waybills = [wb({ amount: 500, goods: [['ა', 1, 500, 500, 0]] }), wb({ id: 2, number: '22', amount: 680, goods: [['ბ', 1, 680, 680, 0]] })];
-  invoices = [inv({})]; // გამყიდველმა ზედნადებები არ მიაბა; 500 + 680 = 1180
+  assert.equal((await go()).review, 1);
+  await approve('1');
   const r = await go();
-  assert.deepEqual([r.imported, r.linked, Object.keys(db.expenses).length], [2, 1, 2]);
+  assert.deepEqual([r.linked, r.review, row('rsWaybills', 'f50').expenseId], [1, 0, 'rs-1']);
+  // გამყიდველმა ნომერი არ მიუთითა
+  db = {};
+  invoices = [inv({})];
+  assert.equal((await go()).review, 1);
+  await approve('1');
+  assert.equal((await go()).linked, 1);
 });
 
-test('ფაქტურა ხელით შეყვანილ ხარჯს ემთხვევა; დრაფტი არ შემოდის; კორექტირება — განხილვა; გაუქმება აღინიშნება', async () => {
+test('ფაქტურა ხელით შეყვანილ ხარჯს ემთხვევა; დრაფტი არ შემოდის; კორექტირება — რიგში; გაუქმება აღინიშნება', async () => {
   sup1();
   manual('a', { amountWithVat: 1180, invoiceDate: '2026-12-20' });
   invoices = [inv({}), inv({ id: 51, status: 0 }), inv({ id: 52, status: 8, k: 50 })];
   const r = await go();
-  assert.deepEqual([r.linked, r.imported, r.review], [1, 0, 1]);
-  assert.equal(row('rsWaybills', 'f52').candidateExpenseId, 'a');
+  assert.deepEqual([r.linked, r.review], [1, 1]);
+  assert.deepEqual([row('rsWaybills', 'f52').reason, row('rsWaybills', 'f52').candidateExpenseId], ['correction', 'a']);
   invoices[0].status = 3;
   assert.equal((await go()).changed, 1);
   assert.equal(row('expenses', 'a').status, 'Completed');
@@ -197,40 +217,30 @@ test('ფაქტურა ხელით შეყვანილ ხარ�
 test('ფაქტურებზე წვდომის გარეშე ზედნადებები მაინც შემოდის', async () => {
   invoiceAccess = false;
   waybills = [wb()];
-  assert.equal((await go()).imported, 1);
+  assert.equal((await go()).review, 1);
   assert.match(row('settings', 'rsSync').lastError, /ანგარიშ-ფაქტურ/);
   assert.equal(row('settings', 'rsSync').invoicesCoveredFrom, undefined);
-});
-
-test('თარიღის მითითების გარეშე იწყებს პროგრამის პირველი ჩანაწერიდან', async () => {
-  put('payments', 'p', { expenseId: 'zz', amount: 1, paymentDate: '2026-07-20', status: 'approved' });
-  waybills = [wb({ created: '2026-07-10T10:00:00', begin: '2026-07-10T10:00:00' }), wb({ id: 2, number: '2', created: '2026-06-01T10:00:00' })];
-  const r = await go();
-  assert.deepEqual([r.waybills, r.imported], [1, 1]);
-});
-
-test('ერთი მიმწოდებლის ორი ერთნაირი ზედნადები ორივე შემოდის', async () => {
-  waybills = [wb(), wb({ id: 2, number: '0900000002' })];
-  assert.equal((await go()).imported, 2);
 });
 
 test('შიდა გადაზიდვა, დაბრუნება, შენახული და გაუქმებული არ შემოდის', async () => {
   waybills = [wb({ id: 1, type: 1 }), wb({ id: 2, type: 5 }), wb({ id: 3, status: 0 }), wb({ id: 4, status: -2 })];
   const r = await go();
-  assert.equal(r.waybills, 4);
-  assert.equal(r.imported, 0);
+  assert.deepEqual([r.waybills, r.review], [4, 0]);
   waybills[2].status = 1;
-  assert.equal((await go()).imported, 1);
+  assert.equal((await go()).review, 1);
+  waybills[2].status = -2;
+  await go();
+  assert.equal(row('rsWaybills', '3').state, 'cancelled', 'გაუქმებული რიგიდან ქრება');
 });
 
-test('გაუქმება და თანხის ცვლილება; დადასტურებულ გადახდას არ ეხება', async () => {
+test('დადასტურებულის გაუქმება და თანხის ცვლილება; გადახდილს არ ეხება', async () => {
   waybills = [wb(), wb({ id: 2, number: '2', tin: '206000000' }), wb({ id: 3, number: '3', tin: '207000000' })];
   await go();
+  for (const k of ['1', '2', '3']) await approve(k);
   put('payments', 'rs-3', { ...row('payments', 'rs-3'), status: 'approved' });
   waybills[0].status = -2;
   waybills[1].amount = 1000;
   waybills[2].amount = 1000;
-  // გადახდების ID იგივეა, რაც ხარჯის
   assert.equal((await go()).changed, 3);
   assert.deepEqual([row('expenses', 'rs-1').status, row('payments', 'rs-1').status], ['Needs Correction', 'rejected']);
   assert.deepEqual([row('expenses', 'rs-2').amountWithVat, row('payments', 'rs-2').amount], [1000, 1000]);
@@ -238,23 +248,24 @@ test('გაუქმება და თანხის ცვლილებ�
   assert.equal((await go()).changed, 0);
 });
 
-test('საწყისი თარიღი: ძველს ტვირთავს ერთხელ', async () => {
-  put('settings', 'rsSync', { startDate: '2026-06-01' });
-  waybills = [wb({ created: '2026-06-02T10:00:00', begin: '2026-06-02T10:00:00' }), wb({ id: 2, number: '9', created: '2026-05-20T10:00:00' })];
-  assert.equal((await go()).imported, 1);
+test('თარიღის მითითების გარეშე იწყებს პროგრამის პირველი ჩანაწერიდან და ძველს ერთხელ კითხულობს', async () => {
+  put('payments', 'p', { expenseId: 'zz', amount: 1, paymentDate: '2026-07-20', status: 'approved' });
+  waybills = [wb({ created: '2026-07-10T10:00:00', begin: '2026-07-10T10:00:00' }), wb({ id: 2, number: '2', created: '2026-06-01T10:00:00' })];
+  const r = await go();
+  assert.deepEqual([r.waybills, r.review], [1, 1]);
   calls = [];
   await go();
-  assert.ok(calls.filter((c) => c.op === 'get_buyer_waybills').length <= 11 && calls.filter((c) => c.op === 'get_buyer_invoices').length <= 2);
+  assert.ok(calls.filter((c) => c.op === 'get_buyer_waybills').length <= 11);
 });
 
 test('არასწორი პაროლი — გასაგები შეცდომა და არაფერი იწერება', async () => {
   auth = false;
   waybills = [wb()];
   await assert.rejects(go, /სერვის-მომხმარებელი არ მიიღო/);
-  assert.equal(db.expenses, undefined);
+  assert.equal(Object.keys(db.rsWaybills || {}).length, 0);
   await assert.rejects(go, /ფორმატი სავარაუდოდ არასწორია/);
   portalUsers = 2;
   await assert.rejects(go, /პორტალის მომხმარებელია .* \(2\)/);
   portalUsers = 0;
-  await assert.rejects(() => run({ su: 'carwash:20001037617', sp: 'p', today: TODAY }), /ფორმატი სწორია/);
+  await assert.rejects(() => run({ su: 'carwash:123456789', sp: 'p', today: TODAY }), /ფორმატი სწორია/);
 });

@@ -243,7 +243,9 @@ export default function ExpensesList({
 
     return (titleMatch || supplierMatch || descriptionMatch || invoiceMatch) &&
            categoryFilter && supplierFilter && statusFilter && docFilter && dateFilter;
-  });
+  })
+    // ბოლოს დამატებული — თავში.
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
   const resetExpenseForm = () => {
     setEditingExpenseId(null);

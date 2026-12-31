@@ -21,6 +21,8 @@ import { ROLE_LABELS } from '../data/defaults';
 interface MainLayoutProps {
   children: React.ReactNode;
   activeTab: string;
+  /** RS.GE-ს დასადასტურებელი დოკუმენტების რაოდენობა. */
+  rsQueue: number;
   setActiveTab: (tab: string) => void;
   currentUserRole: UserRole;
   currentUserName: string;
@@ -45,6 +47,7 @@ const MENU = [
 export default function MainLayout({
   children,
   activeTab,
+  rsQueue,
   setActiveTab,
   currentUserRole,
   currentUserName,
@@ -77,6 +80,9 @@ export default function MainLayout({
           >
             <Icon className="h-5 w-5" />
             {item.name}
+            {item.id === 'waybills' && rsQueue > 0 && (
+              <span className="ml-auto px-2 py-0.5 rounded-full bg-amber-400 text-slate-900 text-[11px] font-black">{rsQueue}</span>
+            )}
           </button>
         );
       })}
