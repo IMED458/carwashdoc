@@ -32,7 +32,7 @@ jobs:
           node-version: 24
       - name: Tests
         if: github.event_name == 'push'
-        run: node --test scripts/rs-sync/sync.test.mjs
+        run: node --test scripts/rs-sync/sync.test.mjs scripts/rs-sync/reconcile.test.mjs
       - name: RS.GE reachable
         run: node scripts/rs-sync/index.mjs --ping
       - name: Sync

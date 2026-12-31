@@ -15,6 +15,7 @@ import SignaturesPage from './components/signatures/SignaturesPage';
 import { useAuth } from './context/AuthContext';
 import { useCollection, useDocState } from './hooks/useFirestore';
 import { addItem, updateItem, deleteItem, setItem } from './services/firestore';
+import { planReconcile } from './services/rsReconcile.mjs';
 import { uploadFileTo, deleteStorageFolder } from './services/storage';
 import { DEFAULT_BUDGET, DEFAULT_EXPENSE_CATEGORIES, canEdit } from './data/defaults';
 import {
@@ -266,32 +267,27 @@ export default function App() {
   };
   const deleteDocument = (documentId: string) => deleteItem('documents', documentId).catch(fail);
 
-  /**
-   * RS.GE-დან შემოსულ ხარჯს თავიდანვე აქვს „დასაზუსტებელი" გადახდა. რეალური გადახდის
-   * ჩაწერისას ის უნდა შემცირდეს/გაქრეს, თორემ მოგვიანებით დადასტურებით თანხა ორჯერ დაითვლება.
-   */
   const reconcileRsExpense = async (expenseId: string, paidNow: number, paymentId?: string) => {
     const expense = expenses.find((e) => e.id === expenseId);
     if (!expense || expense.source !== 'rs') return;
-    const others = payments.filter((p) => p.expenseId === expenseId && p.id !== paymentId);
-    const paid = paidNow + others.filter((p) => p.status === 'approved').reduce((s, p) => s + p.amount, 0);
-    const left = Math.round((expense.amountWithVat - paid) * 100) / 100;
-    const pending = others.find((p) => p.status === 'pending');
-    if (left <= 0) {
-      if (pending) await deleteItem('payments', pending.id);
-      if (expense.status === ExpenseStatus.PaymentToClarify) {
-        updateExpenseStatus(expenseId, ExpenseStatus.Paid, 'გადახდა დადასტურდა');
-      }
-    } else if (pending) {
-      await updateItem('payments', pending.id, { amount: left });
-    } else if (paymentId) {
-      // ნაწილობრივ გადახდილია — დარჩენილი თანხა ისევ დასაზუსტებელია.
+    const plan = planReconcile({
+      total: expense.amountWithVat,
+      payments: payments.filter((p) => p.expenseId === expenseId),
+      paidNow,
+      paymentId,
+    });
+    if (plan.remove) await deleteItem('payments', plan.remove);
+    if (plan.resize) await updateItem('payments', plan.resize, { amount: plan.left });
+    if (plan.addPending) {
       const source = payments.find((p) => p.id === paymentId);
       await addItem('payments', {
-        expenseId, amount: left, fee: 0, paymentDate: '', date: '', waybillDate: source?.waybillDate,
+        expenseId, amount: plan.left, fee: 0, paymentDate: '', date: '', waybillDate: source?.waybillDate,
         paymentMethod: 'bank', method: 'bank', payerAccount: '', recipientName: source?.recipientName || '',
         purpose: source?.purpose || '', status: 'pending', source: 'rs', createdAt: nowIso(),
       });
+    }
+    if (plan.settled && expense.status === ExpenseStatus.PaymentToClarify) {
+      updateExpenseStatus(expenseId, ExpenseStatus.Paid, 'გადახდა დადასტურდა');
     }
   };
 
