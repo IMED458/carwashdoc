@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 
 const TODAY = new Date('2026-12-31T10:00:00Z');
-let server, base, db, waybills, invoices, invoiceAccess, vat, auth, uploads, calls, run;
+let server, base, db, portalUsers, waybills, invoices, invoiceAccess, vat, auth, uploads, calls, run;
 
 const wb = (o) => ({ id: 1, type: 2, status: 1, number: '0912345678', tin: '205123456', name: 'შპს ბეტონი & კო', amount: 1180, begin: '2026-12-29T09:00:00', created: '2026-12-29T08:00:00', goods: [['ბეტონი B25', 10, 118, 1180, 0]], ...o });
 const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -18,6 +18,7 @@ function soap(op, body) {
   const f = (n) => new RegExp(`<${n}>([^<]*)`).exec(body)?.[1] ?? '';
   calls.push({ op, body });
   if (op === 'chek_service_user') return `<chek_service_userResult>${auth}</chek_service_userResult><un_id>1</un_id><s_user_id>1</s_user_id>`;
+  if (op === 'get_service_users') return portalUsers ? `<get_service_usersResult><ServiceUsers xmlns="">${'<ServiceUser><ID>1</ID></ServiceUser>'.repeat(portalUsers)}</ServiceUsers></get_service_usersResult>` : '<get_service_usersResult />';
   if (op === 'get_waybill_units') return '<get_waybill_unitsResult><WAYBILL_UNITS xmlns=""><WAYBILL_UNIT><ID>1</ID><NAME>მ3</NAME></WAYBILL_UNIT></WAYBILL_UNITS></get_waybill_unitsResult>';
   if (op === 'is_vat_payer_tin') return `<is_vat_payer_tinResult>${vat.has(f('tin'))}</is_vat_payer_tinResult>`;
   const byId = () => invoices.find((v) => String(v.id) === f('invois_id'));
@@ -67,7 +68,7 @@ before(async () => {
   ({ run } = await import('./index.mjs'));
 });
 after(() => server.close());
-beforeEach(() => { db = {}; waybills = []; invoices = []; invoiceAccess = true; vat = new Set(['205123456']); auth = true; uploads = []; calls = []; });
+beforeEach(() => { db = {}; waybills = []; invoices = []; invoiceAccess = true; vat = new Set(['205123456']); auth = true; portalUsers = 0; uploads = []; calls = []; });
 
 const go = () => run({ su: 'u', sp: 'p', anonKey: 'k', today: TODAY });
 const val = (f) => (f ? (f.stringValue ?? (f.integerValue !== undefined ? Number(f.integerValue) : f.doubleValue ?? f.booleanValue)) : undefined);
@@ -251,4 +252,9 @@ test('არასწორი პაროლი — გასაგები �
   waybills = [wb()];
   await assert.rejects(go, /სერვის-მომხმარებელი არ მიიღო/);
   assert.equal(db.expenses, undefined);
+  await assert.rejects(go, /ფორმატი სავარაუდოდ არასწორია/);
+  portalUsers = 2;
+  await assert.rejects(go, /პორტალის მომხმარებელია .* \(2\)/);
+  portalUsers = 0;
+  await assert.rejects(() => run({ su: 'carwash:20001037617', sp: 'p', today: TODAY }), /ფორმატი სწორია/);
 });

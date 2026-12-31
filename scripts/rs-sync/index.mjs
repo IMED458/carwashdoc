@@ -21,7 +21,7 @@ const same = (a, b) => Math.abs(Number(a) - Number(b)) <= 0.01;
 export async function run({ su, sp, anonKey, today = new Date() }) {
   const now = today.toISOString();
   const rs = createClient(su, sp);
-  if (!(await rs.check())) throw new RsError('RS.GE-მ სერვის-მომხმარებელი არ მიიღო: შეამოწმეთ სახელი/პაროლი და IP შეზღუდვა');
+  if (!(await rs.check())) throw new RsError(`RS.GE-მ სერვის-მომხმარებელი არ მიიღო. ${await rs.explainRejection()}.`);
 
   const [ledgerRows, suppliers, expenses, payments, categories, state] = await Promise.all([
     store.list('rsWaybills'), store.list('suppliers'), store.list('expenses'), store.list('payments'), store.list('categories'), store.get('settings', 'rsSync'),
@@ -273,7 +273,7 @@ async function main() {
   console.log('RS.GE ხელმისაწვდომია.');
   if (process.argv.includes('--ping')) return;
   const su = process.env.RS_SERVICE_USER?.trim();
-  const sp = process.env.RS_SERVICE_PASSWORD;
+  const sp = process.env.RS_SERVICE_PASSWORD?.replace(/[\r\n]+$/, ''); // ჩასმისას შემთხვევით მოყოლილი ხაზის გადატანა
   if (!su || !sp) {
     console.log('RS_SERVICE_USER / RS_SERVICE_PASSWORD არ არის მითითებული — სინქრონიზაცია გამოტოვებულია.');
     return;
