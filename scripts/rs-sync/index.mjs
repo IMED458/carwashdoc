@@ -278,7 +278,8 @@ async function main() {
     console.log('RS_SERVICE_USER / RS_SERVICE_PASSWORD არ არის მითითებული — სინქრონიზაცია გამოტოვებულია.');
     return;
   }
-  if (process.env.FIREBASE_SYNC_PASSWORD) await store.signIn(process.env.FIREBASE_SYNC_PASSWORD.trim());
+  if (!process.env.FIREBASE_SYNC_PASSWORD) throw new Error('აკლია სეკრეტი FIREBASE_SYNC_PASSWORD — ბაზა დახურულია და სინქრონიზაცია ვერ ჩაწერს');
+  await store.signIn(process.env.FIREBASE_SYNC_PASSWORD.trim());
   const cfg = await readFile(new URL('../../src/config/supabase.ts', import.meta.url), 'utf8');
   const anonKey = /'(eyJ[\w.-]+)'/.exec(cfg)?.[1];
   try {

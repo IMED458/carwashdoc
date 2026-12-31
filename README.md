@@ -17,12 +17,9 @@ npm run dev
 
 გაიხსნება `http://localhost:3000`.
 
-## პირველი შესვლა
+## მომხმარებლები
 
-პირველ გაშვებაზე ავტომატურად იქმნება ერთი ადმინისტრატორი:
-
-
-დანარჩენ მომხმარებლებს ადმინი ქმნის აპლიკაციიდან — **პარამეტრები → მომხმარებელთა მართვა**.
+მომხმარებლებს ადმინი ქმნის აპლიკაციიდან — **პარამეტრები → მომხმარებელთა მართვა**.
 
 ## Build
 
@@ -46,10 +43,4 @@ npm run build
 ## უსაფრთხოება
 
 შესვლა — Firebase Authentication (Email/Password), უფლებები — `members/{uid}`, წესები — `firestore.rules`.
-წესები ხელით ქვეყნდება: Firebase Console → Firestore → Rules. ტესტები: `.github/workflows/security.yml`.
-
-პირველი ჩართვის რიგი (სხვა რიგით მომხმარებლები ვერ შევლენ):
-1. Console → Authentication → Email/Password ჩართვა
-2. `node scripts/security/migrate.mjs run <ფაილი>` — ანგარიშები არსებული ჰეშებიდან, პაროლები უცვლელია
-3. `FIREBASE_SYNC_PASSWORD` secret
-4. `firestore.rules` გამოქვეყნება, შემდეგ `migrate.mjs check`
+Firebase პროექტი: `carwashdoc-imed`. წესების გამოქვეყნება: `npx firebase-tools deploy --only firestore:rules --project carwashdoc-imed`. ტესტები: `.github/workflows/security.yml`.

@@ -1,6 +1,6 @@
 /**
  * firestore.rules + აპის რეალური auth/signatures კოდი Firebase ემულატორზე:
- *   npx firebase-tools emulators:exec --only auth,firestore --project carwashdocflow "node --test tests/security.test.mjs"
+ *   npx firebase-tools emulators:exec --only auth,firestore --project carwashdoc-imed "node --test tests/security.test.mjs"
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

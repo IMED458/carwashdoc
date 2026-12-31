@@ -1,9 +1,9 @@
 /** Firestore + Supabase Storage REST-ით (npm დამოკიდებულებების გარეშე). */
-const PROJECT = 'carwashdocflow';
+const PROJECT = 'carwashdoc-imed';
 const ROOT = `${process.env.FIRESTORE_URL || 'https://firestore.googleapis.com'}/v1/projects/${PROJECT}/databases/(default)/documents`;
 const SUPABASE = process.env.SUPABASE_URL || 'https://sskhqvdukxqotssfdlgv.supabase.co';
 
-const API_KEY = 'AIzaSyDf3ZpDjMnQxvfxxfNEeYPhvaVvIiTIuOE'; // საჯარო web-გასაღები (src/firebase.ts)
+const API_KEY = 'AIzaSyDE-s-aFxpyDk1Vv_Sh9Li_0CALyyuhAR4'; // საჯარო web-გასაღები (src/firebase.ts)
 export const IDENTITY = process.env.IDENTITY_URL || 'https://identitytoolkit.googleapis.com';
 let bearer = '';
 export const setToken = (t) => (bearer = t);

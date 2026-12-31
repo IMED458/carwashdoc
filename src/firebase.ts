@@ -7,13 +7,12 @@ import { Auth, connectAuthEmulator, getAuth } from 'firebase/auth';
 import { connectFirestoreEmulator, initializeFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
-  apiKey: 'AIzaSyDf3ZpDjMnQxvfxxfNEeYPhvaVvIiTIuOE',
-  authDomain: 'carwashdocflow.firebaseapp.com',
-  projectId: 'carwashdocflow',
-  storageBucket: 'carwashdocflow.firebasestorage.app',
-  messagingSenderId: '680786871183',
-  appId: '1:680786871183:web:735619d89549d8c7b5c1fa',
-  measurementId: 'G-84WQ1C51MN',
+  apiKey: 'AIzaSyDE-s-aFxpyDk1Vv_Sh9Li_0CALyyuhAR4',
+  authDomain: 'carwashdoc-imed.firebaseapp.com',
+  projectId: 'carwashdoc-imed',
+  storageBucket: 'carwashdoc-imed.firebasestorage.app',
+  messagingSenderId: '1054301295153',
+  appId: '1:1054301295153:web:a45e6d327cc01ca8fa3b10',
 };
 
 export const app = initializeApp(firebaseConfig);

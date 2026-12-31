@@ -27,7 +27,7 @@ jobs:
       - name: Emulator tests
         run: |
           set -o pipefail
-          npx --yes firebase-tools@16 emulators:exec --only auth,firestore --project carwashdocflow \
+          npx --yes firebase-tools@16 emulators:exec --only auth,firestore --project carwashdoc-imed \
             "node --test tests/security.test.mjs" 2>&1 | tee out.txt || {
               # ლოგი საჯაროდ მხოლოდ ანოტაციებში ჩანს (მონაცემები აქ გამოგონილია)
               grep -aE '✖|not ok|Error|error:|expected|actual|L[0-9]+:' out.txt | head -9 | sed 's/^/::error::/'
