@@ -33,3 +33,4 @@ jobs:
               grep -aE '✖|not ok|Error|error:|expected|actual|L[0-9]+:' out.txt | head -9 | sed 's/^/::error::/'
               exit 1
             }
+          grep -aE '(ℹ|#) (pass|fail) ' out.txt | sed 's/^/::notice::/'
